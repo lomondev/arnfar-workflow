@@ -1,0 +1,14 @@
+{
+  "name": "arnfar",
+  "owner": {
+    "name": "Arnfar"
+  },
+  "plugins": [
+    {
+      "name": "arnfar-workflow",
+      "source": "./",
+      "description": "Plan commands, sub-agents, review gates and stack skills for Arnfar projects."
+    }
+  ],
+  "description": "Arnfar agent workflow plugins"
+}

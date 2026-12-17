@@ -1,0 +1,13 @@
+{
+  "name": "arnfar-workflow",
+  "version": "0.6.0",
+  "description": "Arnfar agent workflow: plan skills (fe, be, mobile, contract), review gates and the stack skills they read.",
+  "skills": "./skills/",
+  "hooks": "./hooks/codex-hooks.json",
+  "interface": {
+    "displayName": "Arnfar Workflow",
+    "shortDescription": "Plan, review and stack skills for Arnfar projects",
+    "category": "Developer Tools",
+    "capabilities": ["Instructions", "Lifecycle hooks"]
+  }
+}

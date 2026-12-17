@@ -1,0 +1,11 @@
+{
+  "name": "arnfar-workflow",
+  "version": "0.6.0",
+  "description": "Arnfar agent workflow: plan commands (fe, be, mobile, contract), designer/contract/backend/frontend/mobile sub-agents, review-standards gates and the stack skills they read.",
+  "author": {
+    "name": "Arnfar"
+  },
+  "homepage": "https://github.com/lomondev/arnfar-workflow",
+  "repository": "https://github.com/lomondev/arnfar-workflow",
+  "license": "MIT"
+}
