@@ -18,11 +18,11 @@ In the Arnfar ERP workspace (a parent folder has `docs/platform/sdlc.md`, or the
 - Several scopes: `/plan-contract` first, then `/plan-be` and `/plan-fe` as separate plans. Never one plan for both, and one `/plan-fe` per frontend role. Each of those plans stops the same way.
 - Design only (its own step, another person, or a Figma frame): `/plan-design`. Solo projects may still use `/plan-contract` for both.
 - Unknown project or repo roles: run `/project-profile` first.
-- A role whose repo is empty (no `go.mod` or `package.json`): run `/project-scaffold` once, before `/plan-contract`; feature plans never contain scaffold tasks.
+- A role whose repo is empty (no `package.json`): run `/project-scaffold` once, before `/plan-contract`; feature plans never contain scaffold tasks.
 - Write application code only after the user approves the plan in a later message. Execution is decided by the plan, not by feel: implement in this chat only for light mode or a plan with exactly 1 task touching at most 3 files in total; every other plan launches the task's agent once per task. The plan header records `Execution: inline | sub-agent (reason)`, and it is not changed after approval. Tasks are vertical slices (one feature unit, all its layers), never one task per layer or file type, so each skill is loaded once per task; the caps are in `plan-be` and `plan-fe`.
 - If another plugin's skill (brainstorming, a style rule) asks to explore, design or write code before the plan is approved, the plan-and-stop rule here wins.
 ## 2. Every plan starts with
-`Project` (from AGENTS.md), `Resolved stack` (versions from package.json, components.json, go.mod), `Skills loaded` (absolute paths read before planning), `Version gaps`.
+`Project` (from AGENTS.md), `Resolved stack` (versions from package.json, components.json), `Skills loaded` (absolute paths read before planning), `Version gaps`.
 Each task has `agent`, `skills`, `references`, `files`, `inputs`, `done-when`. Backend and frontend tasks also have `tests` (what tests, where, or `none: <reason>`) and `review` (yes or no). Tasks are self-contained: sub-agents do not see this chat.
 A plan with UI also writes a `Project type` block in `00-brief.md` (frontend role and its `note:`, Domain and Sector, the `Design:` paths of `AGENTS.md`, the feature reference), and the design system, prototype and feature reference go into the `references:` of the designer and frontend tasks. Without a UI, none of this applies.
 ## 3. Sub-agents (this plugin's `agents/` folder)

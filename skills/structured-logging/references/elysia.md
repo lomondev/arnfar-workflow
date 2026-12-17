@@ -172,7 +172,7 @@ Notes:
 
 ## Binding the actor after auth
 
-Mount this after `requireSession()` or `requireApiKey(...)` on the routes they guard. It overrides `log` with the actor-bound child for the handlers below it.
+Mount this after the identity guard: `serviceAuth` (`ciamGuard` from `@arnfar-platform/ciam-client`) in apps, `requireApiKey(...)` on internal routes of a module. It overrides `log` with the actor-bound child for the handlers below it.
 
 ```ts
 import { Elysia } from "elysia";
@@ -182,7 +182,8 @@ export const actorLogger = new Elysia({ name: "actor-logger" }).derive(
   { as: "scoped" },
   (ctx) => {
     const c = ctx as typeof ctx & { user?: { userId: string }; serviceId?: string };
-    const actorId: string | undefined = c.user?.userId ?? (c.serviceId ? `service:${c.serviceId}` : undefined);
+    // ciamGuard gives userId "" on public paths: treat it as no actor.
+    const actorId: string | undefined = c.user?.userId || (c.serviceId ? `service:${c.serviceId}` : undefined);
     return { log: actorId ? bindActor(ctx.request, actorId) : requestLog(ctx.request) };
   },
 );
@@ -196,12 +197,10 @@ Routes get `log` from the context. Use cases receive a `Logger` as a parameter (
 
 ```ts
 import { Elysia, t } from "elysia";
-import { requireSession } from "@arnfar-platform/shared";
 import { actorLogger } from "../plugins/actorLogger";
 import { postJournal } from "../../application/usecases/postJournal";
 
 export const journalRoutes = new Elysia({ prefix: "/api/journals" })
-  .use(requireSession())
   .use(actorLogger)
   .post(
     "/:id/post",
@@ -264,6 +263,7 @@ import type { ConsumeMessage } from "amqplib";
 import { errField, log } from "../../lib/log";
 
 export async function handlePayrunApproved(msg: ConsumeMessage): Promise<void> {
+  // Raw amqplib publishers put the id in a header; the shared envelope carries it as `correlationId`.
   const headers = msg.properties.headers ?? {};
   const requestId = typeof headers["x-request-id"] === "string" ? headers["x-request-id"] : undefined;
   const msgLog = log.child({

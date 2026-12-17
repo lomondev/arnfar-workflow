@@ -82,10 +82,12 @@ The platform stack is Bun with Elysia, Drizzle and PostgreSQL (postgres.js) on t
 
 | Use | Skills |
 |---|---|
-| Yes | `structured-logging` (written for this stack), `nextjs-standard`, `nextjs-server-actions`, `nextjs-nuqs`, `tanstack-query`, `frontend-i18n` (next-intl), `zod-schema`, `zustand-store`, `frontend-theme-shadcn` (only when `components.json` exists), `frontend-design`, `ui-design`, `ux-heuristics`, `ui-audit`, `motion-audit`, `github-flow`, `ponytail`, `ponytail-review` |
-| No | the `backend-*` skills (Go + Fiber); `react-standard`, `react-tanstack-router`, `material-react-table`, `tanstack-form`, `frontend-theme-mui`, `feature-architecture` (React + Vite); the `flutter-*` and `dart-*` skills |
+| Backend | `backend-standard` (hub), `backend-crud`, `backend-postgres`, `backend-request-response`, `backend-error-validation`, `backend-auth`, `backend-events`, `structured-logging` |
+| Frontend | `nextjs-standard`, `nextjs-server-actions`, `nextjs-nuqs`, `tanstack-query`, `frontend-i18n` (next-intl), `zod-schema`, `zustand-store`, `frontend-theme-shadcn` (only when `components.json` exists), `frontend-design`, `ui-design`, `ux-heuristics`, `ui-audit`, `motion-audit` |
+| Any | `github-flow`, `ponytail`, `ponytail-review` |
+| No | `react-standard`, `react-tanstack-router`, `material-react-table`, `tanstack-form`, `frontend-theme-mui`, `feature-architecture` (React + Vite); the `flutter-*` and `dart-*` skills |
 
-For the backend, until Elysia skills exist, the standard is the repo's `backend/CLAUDE.md` plus one existing module of the same kind in that repo: plan tasks list it under `read-also:` instead of a `backend-*` skill, and `plan-be` step 3 (`go.mod`, Fiber router) is skipped.
+The backend skills are written for this stack and name the repos they were read from; the repo's own `backend/CLAUDE.md` and an existing module of the same kind still win where they differ. Rust services (the Notification hub, ArnPay) have no plugin skill: follow their own `CLAUDE.md`.
 
 ## 8. Always
 

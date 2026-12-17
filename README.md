@@ -3,7 +3,7 @@
 A planning and review workflow for coding agents, with the stack skills it relies on.
 You describe a feature; the workflow writes a checked plan, waits for your approval, and only then runs the work, one sub-agent per task, with review gates along the way.
 
-Supported stacks: Go + Fiber backends (MySQL or PostgreSQL), React + Vite or Next.js frontends (MUI or shadcn/ui), and Flutter apps.
+Supported stacks: Bun + Elysia + Drizzle + PostgreSQL backends on the Arnfar platform (CIAM, Organization, Subscription, RabbitMQ), Next.js frontends; React + Vite (MUI or shadcn/ui) and Flutter skills remain for older projects.
 
 | Host | Status |
 |---|---|
@@ -19,9 +19,9 @@ Test results and the facts each host setup rests on are in [`docs/hosts.md`](doc
 |---|---|
 | Plan skills | `plan-fe`, `plan-be`, `plan-mobile`, `plan-contract`, `project-profile`, `project-scaffold`, `plan-design`, `team-status`, `review-standards` (they were slash commands; as skills the same files work on every host) |
 | Workflow rule | `agent-workflow`: routes requests to the plan skills, defines review gates and skill lookup. A SessionStart hook injects it into every session whose workspace has an `AGENTS.md` with `repos:` (one notice line elsewhere) |
-| Stack skills | `backend-*`, `frontend-*`, `flutter-*`, `react-standard`, `nextjs-*`, `tanstack-*`, `zod-schema`, `zustand-store`, `github-flow`, `ponytail`, `ponytail-review` and others (65 skills in total) |
+| Stack skills | `backend-*`, `frontend-*`, `flutter-*`, `react-standard`, `nextjs-*`, `tanstack-*`, `zod-schema`, `zustand-store`, `github-flow`, `ponytail`, `ponytail-review` and others (64 skills in total) |
 | Sub-agents | `designer`, `contract`, `backend`, `frontend`, `mobile`. Bundled for Claude Code; for Codex and Cursor they are installed once with `tools/install-agents.sh` (see Install). Without them plans run with `Execution: inline` |
-| Tools | `tools/resolve-skill.sh` (finds a skill, nearest copy first), `tools/check-plugin.sh` (static checks), `tools/build-hosts.sh` (generates per-host agent files), `tools/install-agents.sh` (opt-in install of agents for Codex and Cursor), `tools/handoff-status.sh` (status of handoff files for `/team-status`), `tools/scaffold-be.sh` (copies the `backend-standard` starter into a new Go project; `/project-scaffold` runs it) |
+| Tools | `tools/resolve-skill.sh` (finds a skill, nearest copy first), `tools/check-plugin.sh` (static checks), `tools/build-hosts.sh` (generates per-host agent files), `tools/install-agents.sh` (opt-in install of agents for Codex and Cursor), `tools/handoff-status.sh` (status of handoff files for `/team-status`) |
 
 Skill lookup order: project folders (`.cursor/skills`, `.claude/skills`, `.agents/skills`, walking up from the repo), then `~/.cursor/skills`, `~/.agents/skills`, `~/.claude/skills`, then this plugin's `skills/`. The nearest copy wins whole, with no merging, so a project can override any skill.
 
@@ -67,9 +67,9 @@ Work in the project you are building (the workspace), not in this repository.
 
 **Arnfar ERP platform.** In `~/arnfar-erp-platform` or any repo checked out under it (detected by `docs/platform/sdlc.md` in a parent folder, or by the generated `## Agent workflow (SDLC)` section of a repo's `AGENTS.md`), session start switches to Arnfar platform mode and the skill `arnfar-platform` applies. The platform's lifecycle wins: pick lane A, B or C first; `/project-profile` and `/project-scaffold` do not run; plan commands write to `plans/<YYYY-MM-DD>-<feature>/` at the workspace root; every code review is an independent Opus review on a candidate id with an `APPROVE`, `CHANGES-REQUIRED` or `BLOCKED` verdict. The steps below describe the plugin's own flow for other projects.
 
-**1. Once per workspace, run `/project-profile`.** It scans the repos (Go backend, React or Next frontend, Flutter app), proposes an `AGENTS.md` (repo roles, `verify:` commands, conventions, `Domain:`, `Sector:`), checks it, and writes the file only after you confirm.
+**1. Once per workspace, run `/project-profile`.** It scans the repos (Elysia backend, React or Next frontend, Flutter app), proposes an `AGENTS.md` (repo roles, `verify:` commands, conventions, `Domain:`, `Sector:`), checks it, and writes the file only after you confirm.
 
-**1b. Only when a repo is empty (no `go.mod` or `package.json`), run `/project-scaffold`.** It asks the project-level questions (Fiber major, database, auth model, roles, framework (React + Vite or Next.js), UI library, languages), writes them into `AGENTS.md`, and plans the base tasks (Go + Fiber API with login, React + Vite or Next.js app with login screen and shell) in `plan-scaffold.md`. Approve the plan in a new message, as for any plan. Never use it on a repo that already has code.
+**1b. Only for a new app, run `/project-scaffold`.** It starts the repo from `arnfar-dev-template` (Bun + Elysia + Drizzle backend, Next.js frontend, CIAM login): it asks for the repo name, ports, service code, database name and menus, writes a checklist, and after your approval copies the template, renames it and runs its checks. Creating the database, the GitHub repo and the CIAM and Organization registrations stays with you.
 
 **2. Ask for a feature.** The workflow rule routes the request, or you can run the command yourself:
 
@@ -128,7 +128,7 @@ codex/agents/          generated: Codex role files (.toml)
 cursor/agents/         generated: Cursor agent files
 agent-refs/            files the designer agent reads
 hooks/                 SessionStart hook and one hook file per host
-tools/                 resolve-skill.sh, check-plugin.sh, build-hosts.sh, install-agents.sh, scaffold-be.sh
+tools/                 resolve-skill.sh, check-plugin.sh, build-hosts.sh, install-agents.sh, handoff-status.sh
 docs/hosts.md          host facts and test status
 ```
 

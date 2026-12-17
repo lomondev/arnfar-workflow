@@ -230,7 +230,7 @@ const { execute, optimisticState } = useOptimisticAction(toggleFavorite, {
 
 ## 7. File uploads
 
-Server Actions carry `FormData`, so a file is just another field — but Next.js caps a Server Action body at **1 MB** by default (`serverActions.bodySizeLimit` in `next.config`). Above that, or for anything user-facing and large, get a presigned URL from the Go backend and upload straight to S3/MinIO from the browser (see `backend-file-upload`), then send only the resulting key through the action.
+Server Actions carry `FormData`, so a file is just another field — but Next.js caps a Server Action body at **1 MB** by default (`serverActions.bodySizeLimit` in `next.config`). Above that, or for anything user-facing and large, get a presigned upload from the Drive module through the backend (the Drive client in `@arnfar-platform/shared`) and upload straight to storage from the browser, then send only the resulting key through the action.
 
 For small files:
 

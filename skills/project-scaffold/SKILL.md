@@ -1,56 +1,49 @@
 ---
 name: project-scaffold
-description: Set up the empty repos of a project once, before the first feature: asks the project-level questions (Fiber major, database, auth model, roles, framework, UI library, languages), writes them into AGENTS.md, plans the base tasks (Go + Fiber API with login; React + Vite or Next.js app with login screen and shell) and runs them through the backend and frontend agents. Use after /project-profile when a role's repo has no go.mod or package.json, or when the user says "new project", "scaffold", "start the backend/frontend from scratch". Never for a repo that already has code.
+description: Start a new Arnfar app repo from arnfar-dev-template (Bun + Elysia + Drizzle backend, Next.js frontend, CIAM login, Organization menus, Vault config) instead of writing a scaffold by hand. Asks the app-level questions (repo name, service code, ports, database name, menus), writes a checklist the owner approves, then runs the template's own setup. Use when the user says "new app", "new service", "scaffold", "start the backend/frontend from scratch", or a role's repo has no package.json. Never for a repo that already has code, and never to rewrite an existing app's plumbing.
 ---
 
-# Project scaffold
+# Project scaffold (Arnfar)
 
-One stage per project, between `/project-profile` and the first `/plan-contract`. It turns an empty role into a running app with its plumbing and login, so feature plans (`/plan-be`, `/plan-fe`) never contain scaffold tasks. Do not write application code yourself: the output is `plan-scaffold.md`, then one agent run per task after the user approves it. `docs/handoffs/` means `<folder of AGENTS.md>/docs/handoffs/`.
+A new Arnfar app is never written from nothing: it is a copy of `arnfar-dev-template`, kept in sync later through the template's `pullTemplate.sh` and `mergeTemplate.sh`. This stage prepares that copy and stops before anything leaves the machine. Feature plans (`/plan-be`, `/plan-fe`) never contain scaffold tasks.
 
-**Skill lookup** is the one `plan-be` and `plan-fe` use (`bash <plugin-root>/tools/resolve-skill.sh <name> <repo folder>`, nearest copy wins, absolute paths in `skills:`).
+Read the skill `arnfar-platform` first when it applies: its rules (ask before commit, push, remote creation and any shared-database write; ports are shared) bind every step below.
 
-## 1. Who gets scaffolded
+## 1. When it applies
 
-Read `AGENTS.md` at the workspace root (missing: stop, tell the user to run `/project-profile`). For each role under `repos:`:
-
-| Role | Empty when | Covered |
-|---|---|---|
-| backend (Go) | its `path` has no `go.mod` | yes: tasks BE-1, BE-2 |
-| frontend (React + Vite or Next.js) | its `path` has no `package.json` | yes: tasks FE-1 to FE-4, the Vite or the Next.js set by Q9 |
-| mobile (Flutter) | no `pubspec.yaml` | no: the Flutter base is an existing project; say so and leave it out |
-
-A role with a `go.mod` or `package.json` is never touched, even when helpers are missing: the feature plans fill those gaps (`reuse:` lines). No empty role: say "nothing to scaffold" and stop. One empty role is the normal case for a backend-only or frontend-only project; the stage then plans only that role's tasks.
+| Situation | Action |
+|---|---|
+| The target folder does not exist or is empty | this skill |
+| The folder has a `package.json`, `backend/` or `frontend/` | stop: the repo has code; feature plans fill gaps through `reuse:` |
+| The new thing is a platform *module* (internal backend that apps call with an API key) | this skill, but say that modules follow `ciam-authentication` as the style reference and the template's app shell may be removed later by a feature plan |
+| A Flutter, Expo or Rust project | stop: not covered; the template is Bun + Next.js only |
 
 ## 2. Ask once
 
-One message, numbered, only the questions of the empty roles, each with a recommended answer worded so that "ok Q1–Q4" accepts it (`-> <answer> (from AGENTS.md | from the toolchain | guess)`). A guess about auth needs an answer that names the number, as the Grill rule says (`plan-contract/references/grill.md`). Nothing else is asked: visual design, naming and shapes are the standards skills' defaults.
+One message, numbered, each with a recommended answer worded so that "ok Q1–Q6" accepts it (`-> <answer> (from the workspace map | from the template | guess)`).
 
-Backend role:
-- Q1 Fiber major -> the newest the local toolchain runs (`go version`; v3 needs Go 1.26+), per the version router of `backend-standard`.
-- Q2 Database -> the `Database:` line of `AGENTS.md`; else mysql.
-- Q3 Auth model: the three questions of `backend-auth` section 2 (an identity provider already in use? must logout or a revoked account stop at once? must a user stay signed in without logging in again, how long?) -> read `backend-auth/SKILL.md` section 2 and recommend the model its decision table gives (OIDC + JWKS, HS256 JWT, or session in DB). Also: who creates the first user (a seed migration with a password the user sets, or the IdP) -> guess: open question, FE-4 reports `not checked` for the login round-trip when no user exists.
-- Q4 Roles -> `admin, user` (the constants of `backend-auth`), or the roles the brief or `AGENTS.md` names.
+- Q1 Repo folder and GitHub name -> kebab-case, `<thing>-arnfar` for an app (guess from the request).
+- Q2 Ports -> the next free pair after the highest in the workspace `CLAUDE.md` map (backend 40x0, frontend 32x0), checked with `lsof -nP -iTCP:<port> -sTCP:LISTEN`; never the template default 4020 / 3220, which several repos already use.
+- Q3 Service code for CIAM and Organization (`SERVICE_CODE`, `SERVICE_ID`) -> the repo name without `-arnfar`, upper snake case (guess); the owner registers it in CIAM.
+- Q4 Database name -> `<repo name in snake case>_db` (guess). A new database on the shared dev server is a shared-database write: the owner creates it, or says you may.
+- Q5 Menus -> the template's `info.json` shape with the app's first menu and its permissions (`create`, `read`, `update`, `delete`, `export`, `import`) and roles (guess: one menu, `admin` and `user`).
+- Q6 Languages -> lo, en (the template's next-intl messages).
 
-Frontend role:
-- Q5 UI library -> the role's `stack:` key, else the top-level `Stack:` line, else MUI (`frontend-standard` decides the skills from it). Ask it on one line with Q9: `<framework> + <UI library>`.
-- Q9 Framework -> the role's `stack:` key, else the top-level `Stack:` line, else by who uses the UI (the start of the role's `note:`, set by `/project-profile`): `customer app`, `public self-serve`, `official service` -> Next.js (guess: public pages gain from server rendering); `staff back office`, `mixed`, or no note -> React + Vite (guess). The answer picks the block set of `references/tasks.md` (Vite or Next.js) and the `Stack:` line below. Next.js drops TanStack Query unless the user asks for it (`nextjs-standard` Strategy A).
-- Q6 Languages -> lo, en (guess); `Domain:` government means Lao first.
-- Q7 Backend base URL, only when `repos:` has no backend role -> ask; the frontend of a backend that lives elsewhere still needs a base URL variable (`VITE_API_BASE_URL` on Vite, `API_BASE_URL` on Next.js, server-only).
-- Q8 UI style -> the first row of `references/ui-style.md` that fits `Domain:`, `Sector:` and the role's `note:` (read that file now; when `AGENTS.md` lacks `Domain:` or `Sector:`, ask them first, one line each), with the row's personality and dark mode; brand color -> the hex of a logo or brand guide the user names, else `starter` (the theme skill's starter primary). A style from the file's section 2 is picked only when the user names it.
+## 3. Write the checklist
 
-## 3. Write the plan
+Write `<workspace>/plans/<YYYY-MM-DD>-<repo>-scaffold.md` (outside Arnfar mode: `docs/handoffs/project-scaffold/plan-scaffold.md` next to `AGENTS.md`) with the answers and these steps, each with the exact command and who runs it:
 
-`docs/handoffs/project-scaffold/00-brief.md` (minimal: `status: draft`, `Resolved stack` per role, `Goal: a running app per role with plumbing and login`, `Scope:` the answers, `Open questions:` what Q3/Q7 left open) and `docs/handoffs/project-scaffold/plan-scaffold.md` with the `plan-be`/`plan-fe` header fields (`Project`, `Resolved stack`, `Skills loaded`, `Version gaps`, `Execution: sub-agent (scaffold)`, `Invariants`, `Baseline: none (new project)`) plus two header lines of its own:
+1. **Copy** (you): `git clone https://github.com/arnfar-platform/arnfar-dev-template.git <workspace>/<repo>`, then `git -C <workspace>/<repo> remote rename origin template`. The template remote must stay named `template`: `pullTemplate.sh` pulls from it.
+2. **Rename** (you): the project name in the root, `backend/` and `frontend/` `package.json` files and the README title; the ports of Q2 in the dev scripts and both `.env.example` files; `SERVICE_CODE`, `SERVICE_ID` and the database name of Q3 and Q4 in the `.env.example` files only. Never write a real secret: values come from Vault, and `.env.development` is filled by the owner.
+3. **Menus** (you): `info.json` from Q5.
+4. **Install and check** (you): `bun run setup`, then `bun run typecheck` and `cd backend && bun test`. Report the results with the candidate id; a failure that the template itself has on `main` is recorded as baseline, not fixed here.
+5. **Database** (owner, or you on the owner's word): create the database of Q4, then `bun run db:migrate`. Never `db:push` against a shared database.
+6. **Remote** (owner): create `github.com/arnfar-platform/<repo>` (private), add it as `origin`, push `main`, create `dev` from it.
+7. **Platform docs** (owner or the platform master): a row in the workspace `CLAUDE.md` map, a `.claude/launch.json` entry named exactly as the repo folder, `docs/platform/services/<repo>.md`, its edges in `contracts.md`, an entry in `scripts-local/sdlc-teams/repos.py` (then the generator and validator), a row in `teams.md`.
+8. **Registration** (owner): the service in CIAM (code of Q3, API key), its menus in Organization, its plan in Subscription when it is sold.
 
-- `Caps: scaffold` (the plan review does not hold these tasks to the file caps; they copy starters)
-- `AGENTS.md lines:` the exact lines the approval adds: `Database: <mysql | postgres>` when missing, and under `conventions:` `Auth: HS256 JWT | session token | OIDC (<issuer>)`, `Roles: <list>`, `Frontend: <React + Vite | Next.js> + <MUI | shadcn>; languages: <list>`, `UI style: <style>; personality: <row>; brand: <#hex | starter>; dark mode: <yes | no>` (Q8), and, when the profile has no `Design:` line, the top-level `Design: { system: docs/design-system }` (FE-2 writes that folder). Also `Stack: <React + Vite | Next.js> + <MUI | shadcn>` when the profile has no `Stack:` or role `stack:` key (an empty repo has no `package.json` for `frontend-standard` to detect from; with several frontend roles it goes in the role's `stack:` key instead). The contract's `Auth:` line, `plan-be`'s auth tasks, `ui-design` §1 and the `Project type` block of every brief read them later.
+## 4. Approve, run, stop
 
-Tasks use the task block of `plan-be` (backend) and `plan-fe` (frontend), every field included, `inputs: 00-brief.md` for all. Read `references/tasks.md` and copy the blocks of the empty roles (BE-1 scaffold through `tools/scaffold-be.sh`, BE-2 auth; FE-1 scaffold, FE-2 core + theme + design-system README, FE-3 shared form and table, FE-4 login screen + shell + wiring; the frontend blocks come from the section of Q9: "Frontend role (React + Vite)" or "Frontend role (Next.js)", never mixed), then fill every `<...>` with absolute skill paths from the lookup, the repo path, the Fiber and `backend-auth` references of Q1 and Q3, the theme skill of Q5 (each frontend block already names its framework skill). The blocks already carry `tests:`, `review:` (yes only for BE-2 and FE-4: auth and login), `probe:` and a verifiable `done-when`; change a block only when an answer requires it and say so in the plan header.
-
-Order: BE-1, BE-2, then FE-1 to FE-4 (FE-4 needs BE-2 for the real request). Nothing runs in parallel except BE-1 with FE-1.
-
-## 4. Review, approve, run
-
-1. Run `/review-standards plan` on `plan-scaffold.md` (its checks apply; `Caps: scaffold` exempts the file caps, `inputs: 00-brief.md` is allowed), fix every failed check once, show the plan path and the `AGENTS.md lines`, and stop. Write no code in that turn.
-2. After the user approves in a later message: add the `AGENTS.md lines` exactly as shown, then run each task's agent as `agent-workflow` section 3 says (one agent per task, `<plugin-root>` replaced in the brief), with the `code` review after each `review: yes` task and once over the whole plan at the end. Copy every `Open questions` item of the done files into `00-brief.md`, tagged `(from <agent>)`. Then stop; committing is the user's decision.
-3. Tell the user the next step is `/plan-contract` (or `/plan-be`, `/plan-fe`) for the first feature. Those plans now find `go.mod` and `package.json`, read `Auth:`, `Roles:` and `UI style:` from `conventions:` and the design system from `Design:`, and never add scaffold or auth-stub tasks; a feature task that adds a role gate still lists `backend-auth`.
+1. Show the checklist path and stop. Write nothing into the new folder in that turn.
+2. After the owner approves in a later message: run steps 1 to 4 only, then report what each produced. Steps 5 to 8 are the owner's (or need the owner's word for each). Commit nothing.
+3. Tell the owner the next step is the first feature: `/plan-contract`, or `/plan-be` and `/plan-fe` for a single-scope change, in the new repo.

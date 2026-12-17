@@ -109,7 +109,7 @@ One id per inbound request, threaded through every service it touches. **Header:
 1. The outermost service (the Next.js server, or the backend for direct API calls) reuses an inbound `x-request-id` when it is a short token (`^[A-Za-z0-9._-]{1,128}$`), otherwise generates `crypto.randomUUID()`.
 2. It echoes the id on the response, so support can read it off a failed request.
 3. Every outbound call forwards it: service-to-service calls with `x-api-key`, the shared Drive and Notification clients, the CIAM proxy. Put it in the one HTTP helper, never at call sites.
-4. Events carry it too: publish with the `request_id` in the message headers, and a consumer binds it (as `request_id`) on its child logger for that message.
+4. Events carry it too: publish with `{ correlationId: <request id> }` (the shared envelope's `correlationId`, or an `x-request-id` message header with a raw amqplib publisher), and a consumer binds it as `request_id` on its child logger for that message (`backend-events`).
 5. Bind it to a **child logger** once per request (`log.child({ request_id })`); never pass it by hand to each call.
 
 Wiring: `references/elysia.md` (backends) and `references/nextjs.md` (Next.js server code).

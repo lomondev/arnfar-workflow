@@ -1,194 +1,110 @@
 ---
 name: backend-error-validation
 description: >-
-  Error-handling and request-validation conventions for Go + Fiber APIs — typed errors, the mapping
-  from error kind to HTTP status (422/404/409/400/500), keeping SQL/DB details out of client
-  responses, the standard error body shape, and validate-tag-driven request validation returning
-  field-level 422s. Use this whenever you handle or return an error, choose a status code, translate
-  a repository error, validate a request body, shape an error response, or review whether an error
-  leaks internals — even if the user only says "handle this error", "what status should this be",
-  "validate the input", or shows an `err != nil` branch without mentioning conventions.
+  Errors and request validation for Arnfar Bun + Elysia backends: the AppError family in core/errors (DomainError 400, UnauthorizedError 401, ForbiddenError 403, NotFoundError 404, ConflictError 409, ValidationError and RuleError 422, ServiceUnavailableError 503), the global errorHandler plugin and its body { error: { code, message, statusCode } }, mapping Postgres SQLSTATE codes through the Drizzle cause chain, Elysia t validation returning 422, and keeping SQL, rows and secrets out of responses. Use it whenever you throw or handle an error, choose a status code, validate a body, query or params, shape an error response, or review whether an error leaks internals, even if the user only says "handle this error", "what status should this be", "why is this a 500" or "validate this input".
 ---
 
-# Backend Error Handling & Validation
+# Errors and validation (Elysia)
 
-## Fiber version
+## 1. Typed errors
 
-The `c.BodyParser` sample below is the Fiber **v2** call. `backend-standard` selects `references/v2.md` or `references/v3.md` from `go.mod`. Read that file before copying the sample. On v3 the same check is `c.Bind().Body(&req)`; a parse failure is still 400 and field validation is still 422. Do not read the other Fiber reference.
+`src/core/errors/AppError.ts`. Throw these from any layer; the `errorHandler` plugin turns them into responses. A use case or entity never sets a status itself.
 
-Errors are part of the API contract just like success payloads. The rules here exist to make errors
-**predictable** (same shape and status for the same kind of problem, everywhere) and **safe** (a
-client never sees a SQL string, a table name, or a constraint). The service is the security
-boundary; the handler is the formatter.
+| Class | Status | `code` | Use for |
+|---|---|---|---|
+| `DomainError(message)` | 400 | `DOMAIN_ERROR` | an invariant of the entity is broken by the input |
+| `UnauthorizedError()` | 401 | `UNAUTHORIZED` | no or invalid identity (normally the guard's job) |
+| `ForbiddenError(message?)` | 403 | `FORBIDDEN` | identity known, permission or tenant missing |
+| `NotFoundError(resource, id?)` | 404 | `NOT_FOUND` | the row does not exist **in the caller's tenant** |
+| `ConflictError(message)` | 409 | `CONFLICT` | duplicate, stale version, wrong state for the action |
+| `ValidationError(message)` | 422 | `VALIDATION_ERROR` | a business validation the `t` schema cannot express |
+| `RuleError(message, code, params)` | 422 | your `code` | a refusal the screen shows in the user's language: stable `code`, `params` as strings (dates `YYYY-MM-DD`, amounts as whole-kip digits) |
+| `ServiceUnavailableError()` | 503 | `SERVICE_UNAVAILABLE` | a dependency needed for a security decision is down (fail closed) |
 
-## Typed errors, mapped to status
+Rules:
+- **Expected outcomes are typed errors, never `throw new Error(...)`.** A plain `Error` becomes a 500 and pages someone.
+- A row of another tenant is `NotFoundError`, not `ForbiddenError`: do not confirm that it exists.
+- `message` is safe to show and contains no SQL, no row data beyond what the caller sent, no secret. Screens translate by `code` (and `params`), so `code` is part of the contract: list every code a route can return in the contract's Errors line.
+- Add a subclass only when a client must tell it apart. Never put a `code` property on an error that is not an `AppError`: Elysia 1.4 copies it into the hook's `code` and the handler misreads it.
+- If the repo has no `UnauthorizedError`, `RuleError` or `ServiceUnavailableError` yet (the template has the first five classes), add the one you need to `AppError.ts` exactly as above.
 
-Return typed errors from `internal/errors` — not raw `error` values, and never a repository/SQL
-error — so the kind of failure determines the status code deterministically:
+## 2. The error handler
 
-| Error kind | HTTP | When |
-|---|---|---|
-| `ValidationError` | **422** | Request body failed validation |
-| `EntityNotFound` | **404** | Record doesn't exist |
-| `EntityExists` / business conflict | **409** | Duplicate, or a rule that says "no" |
-| `BusinessError` | **400** | Bad request / constraint (e.g. can't delete, has dependencies) |
-| `InternalError` | **500** | DB/server failure — the catch-all for unexpected |
+One plugin, `presentation/middleware/errorHandler.ts`, registered globally **with `{ as: "global" }`** (without it Elysia drops a plugin's `onError` for routes added by the parent). Order inside it:
 
-Constructor style: `errors.EntityNotFound("User", id)`, `errors.EntityExists("User", "email")`,
-`errors.NewBusinessError(...)`, `errors.NewInternalError(...)`. Each carries a **plain-language**
-message safe to show a user.
+1. `AppError` → its status, `{ error: { code, message, statusCode, params? } }`.
+2. `CIAMAuthError` (from `@arnfar-platform/ciam-client`) → its status and code.
+3. Elysia codes: `NOT_FOUND` → 404 `NOT_FOUND` "Route not found"; `PARSE` → 400 `INVALID_INPUT` "Malformed request body"; `VALIDATION` (`"validator" in error`) → 422 `VALIDATION_ERROR` with a masked detail.
+4. Postgres errors, found by walking `.cause` (Drizzle wraps the postgres.js error in a `DrizzleQueryError`):
 
-Status codes that trip people up: **201** for create, **200** for get/update, **200 or 204** for
-delete, **422** (not 400) for field validation.
+| SQLSTATE | Status | `code` | Message |
+|---|---|---|---|
+| `22P02`, `22008`, `22023` | 400 | `INVALID_INPUT` | "One of the request fields has an invalid format." |
+| `23505` | 409 | `CONFLICT`, or a specific code per `constraint_name` | a fixed sentence per constraint ("This reference number is already used in this branch.") |
+| `23503` | 409 | `FK_VIOLATION` | "A referenced record does not exist or is still in use." |
+| `23502` | 400 | `MISSING_FIELD` | names the column only |
+| `23514` | 400 | `CHECK_VIOLATION` | a fixed sentence per constraint |
+| `40001`, `40P01` | 409 | `RETRY` | "The record changed at the same time. Please retry." |
+| `53300`, `57P03` (and PgBouncer `08P01` busy messages) | 503 + `retry-after` | `DATABASE_BUSY` | "The database is busy. Please retry in a moment." |
+| custom trigger codes (`AP002`...) | as the repo defines | as the repo defines | the repo's fixed sentence |
 
-## The security boundary: never leak DB internals
+5. Anything else → 500 `INTERNAL_ERROR` "Internal server error", logged once with `errField(err)` (`structured-logging`).
 
-A raw database error names your schema — tables, columns, constraints. Returning it to a client is
-an information-disclosure bug. So the service **logs the real error and returns a generic, typed
-one**:
+```ts
+interface PostgresLikeError {
+  code?: string;
+  constraint_name?: string;
+  column?: string;
+}
 
-```go
-result, err := s.repo.Create(ctx, entity)
-if err != nil {
-    s.logger.Error("failed to create user", utils.ErrField(err)) // full detail, server-side
-    return nil, errors.NewInternalError("failed to create user") // safe text, no %w
+/** Drizzle wraps the postgres.js error; walk `.cause` to the object that carries the SQLSTATE. */
+export function unwrapPgError(e: unknown): PostgresLikeError | null {
+  let cur = e as { code?: unknown; cause?: unknown } | undefined;
+  for (let depth = 0; cur && depth < 5; depth++) {
+    if (typeof cur.code === "string" && /^[0-9A-Z]{5}$/.test(cur.code)) return cur as PostgresLikeError;
+    cur = cur.cause as typeof cur;
+  }
+  return null;
 }
 ```
 
-The critical detail: **do not `%w`-wrap an error that will reach the client.** Wrapping preserves the
-SQL text down the chain. For the not-found path, translate explicitly:
+**Never return `err.detail` or `err.message` of a Postgres error.** `detail` holds row values (`Key (code)=(1100) already exists`), and `message` holds table and constraint names. Map each constraint the feature can violate to a fixed sentence; the generic fallback is the table's sentence above. A handler that returns `detail` today is existing debt: fix it when the task touches that branch.
 
-```go
-user, err := s.repo.GetByID(ctx, id)
-if errors.Is(err, sql.ErrNoRows) {
-    return nil, errors.EntityNotFound("User", id) // 404
-}
-if err != nil {
-    s.logger.Error("failed to fetch user", zap.Int("id", id), utils.ErrField(err))
-    return nil, errors.NewInternalError("failed to fetch user") // 500
-}
+The handler logs nothing for 4xx (the request line records it, `structured-logging`), and validation details are masked before they reach a log or a response (`safeValidationDetail` in `acc-arnfar-center`: hides cookie, authorization and `x-api-key` values).
+
+## 3. Request validation with `t`
+
+Validation is declared on the route, so Elysia answers 422 before the controller runs. Never zod on the backend, never hand parsing in a controller.
+
+```ts
+import { Elysia, t } from "elysia";
+
+export const CreateAccountBody = t.Object(
+  {
+    code: t.String({ minLength: 1, maxLength: 20, pattern: "^[0-9A-Za-z-]+$" }),
+    name: t.Object({ lo: t.String({ minLength: 1, maxLength: 200 }), en: t.Optional(t.String({ maxLength: 200 })) }),
+    parentId: t.Optional(t.Nullable(t.String({ format: "uuid" }))),
+    openingBalanceLak: t.Optional(t.Integer({ minimum: 0 })),
+  },
+  { additionalProperties: false },
+);
+
+export const AccountParams = t.Object({ id: t.String({ format: "uuid" }) });
+
+export const ListAccountsQuery = t.Object({
+  page: t.Optional(t.Numeric({ minimum: 1 })),
+  limit: t.Optional(t.Numeric({ minimum: 1, maximum: 200 })),
+  q: t.Optional(t.String({ maxLength: 100 })),
+});
 ```
 
-Logging detail lives in **backend-logging**; the rule here is *what crosses the boundary*.
+Rules:
+- Every string has `maxLength`; every number has bounds; ids have `format: "uuid"` (a non-uuid id otherwise reaches Postgres as a `22P02`).
+- `additionalProperties: false` on bodies, so a client cannot set `hofId`, `createdBy` or `status` through the body. Tenant and actor come from guards (`backend-auth`).
+- Query numbers are `t.Numeric` (strings on the wire). Money in the body is an integer in the smallest unit the table uses (whole kip for LAK) or a decimal string; never a float (`backend-postgres`).
+- `t.Partial(...)` for PATCH; `t.Nullable` only where the contract lets a client clear a field.
+- Shape lives in `t`; rules that need data (a duplicate code, a closed period, a balance) live in the use case and throw typed errors.
 
-## Error response body
+## 4. Tests
 
-One shape for every error, so clients parse it once:
-
-```json
-{
-  "message": "human-readable summary",
-  "code": "MACHINE_CODE",
-  "detail": "optional extra context",
-  "errors": [ { "field": "email", "message": "..." } ]
-}
-```
-
-`errors[]` is populated only for validation (422). Standard codes: `BAD_REQUEST`, `UNAUTHORIZED`,
-`FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `INTERNAL_ERROR`, `VALIDATION_FAILED`. Both `message` and
-`detail` must be plain language — never `err.Error()` from the DB.
-
-## Request validation
-
-Validation is tag-driven and runs in the handler, before the service. Two calls, one shape:
-
-```go
-if err := c.BodyParser(&req); err != nil {
-    return errors.NewBusinessError("invalid request body") // 400: malformed JSON (v3: `return err`, a *fiber.BindError is a 400)
-}
-if err := utils.ValidateRequest(h.validate, &req); err != nil {
-    return err                                             // 422: typed error with errors[], written by ErrorHandler
-}
-```
-
-`BodyParser` failing means the JSON itself is broken → **400**. Validation failing means the JSON
-parsed but a field is invalid → **422** with per-field detail. Keep those distinct.
-
-**422 response** carries the offending fields:
-
-```json
-{
-  "message": "Validation failed",
-  "code": "VALIDATION_FAILED",
-  "errors": [
-    { "field": "email", "tag": "email", "message": "email must be a valid email address" }
-  ]
-}
-```
-
-### Validation tags
-
-Put the constraint on the DTO field (required/optional shape is in backend-request-response):
-
-| Kind | Tags |
-|---|---|
-| String | `required`, `min=N`, `max=N`, `email`, `url` |
-| Number | `required`, `min=N`, `max=N`, `gt=N`, `gte=N` |
-| Enum | `oneof=val1 val2` |
-| UUID | `uuid` |
-| Optional | `omitempty` (combine: `omitempty,min=8`) |
-
-### Validate every input, not only the body
-
-Every input a handler reads goes through validation before the service call: body, query string,
-path params, and headers that carry data. A handler that only reads `c.Params("id")` still validates
-it. Fiber v3 shape (v2: `c.QueryParser` / `c.ParamsParser`, see the Fiber reference):
-
-```go
-var q models.ListUsersQuery
-if err := c.Bind().Query(&q); err != nil {
-    return err                                             // 400: a *fiber.BindError, written by ErrorHandler
-}
-if err := utils.ValidateRequest(h.validate, &q); err != nil {
-    return err                                             // 422: field-level errors
-}
-```
-
-- Validate explicitly with `ValidateRequest`. Do not also plug the validator into Fiber
-  (`fiber.Config{StructValidator: ...}`): a validator error returned by `c.Bind()` is not a
-  `fiber.BindError`, carries no status and answers **500**, and it skips `HandleError`.
-- Shape rules (type, required, range, enum) go in tags. Business rules (exists, duplicate, state)
-  stay in the service.
-- `errors[].field` comes from the field's tag name (`json`, `query` or `uri`), so it matches what the
-  client sent.
-- Never write a per-entity id parser (`adjustmentPathID`). Use `utils.PathID(raw, max)` or a DTO; see
-  `backend-standard` (Shared helpers) and `backend-request-response`.
-
-## The shared handler helper
-
-On any service error, the handler calls one helper and stops — it does **not** log again (the
-service already did):
-
-```go
-user, err := h.service.Create(ctx, &req)
-if err != nil {
-    return utils.HandleError(c, err) // hands the typed error to ErrorHandler
-}
-return utils.FlatSuccessCreated(c, "user created", "user", user) // 201
-```
-
-`utils.HandleError` writes nothing: it returns the error so the chain hands it to the app's one
-`fiber.ErrorHandler` (`utils.ErrorHandler`, set in `fiber.Config`), which maps a typed error to its
-status and body, a `*fiber.Error` (404, 405, 413 from the framework) to the same body shape, and
-anything else to a generic 500. Because the handler returns the error, the request log line
-carries it as `err` (structured-logging); no handler or middleware writes an error body itself.
-Direct cases use the typed constructors: `errors.Unauthorized(...)`, `errors.Forbidden(...)`,
-`errors.EntityNotFound(...)`, `errors.EntityExists(...)`, `errors.NewBusinessError(...)`.
-
-## Pitfalls
-
-**❌ Don't**
-- Return raw `err` or `%w`-wrap an error that reaches the client (leaks SQL/schema)
-- Put DB text in `message` / `detail`
-- Use 400 for field validation (it's 422) or 200 for a create (it's 201)
-- Log the error again in the handler after the service logged it
-- Return an untyped `error` from the service
-- Skip `ValidateRequest` because the handler "only reads an id" or a query string
-
-**✅ Do**
-- Return typed errors from `internal/errors` with plain-language text
-- Log full detail server-side, return safe text to the client
-- Translate `sql.ErrNoRows` → `EntityNotFound` (404)
-- `BodyParser` fail → 400, `ValidateRequest` fail → 422
-- Bind query and path input into a DTO and validate it the same way
-- Return the typed error (or `utils.HandleError(c, err)`); `ErrorHandler` writes the one body
+For each route: one test per status the contract's Errors line lists, through `app.handle(...)` with the real `errorHandler` and a fake repository. Assert the body's `code`, never the English message. One test that a Postgres error with `detail` produces a response without that detail.

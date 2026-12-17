@@ -1,277 +1,175 @@
 ---
 name: backend-standard
 description: >-
-  The hub skill for Go + Fiber backends: layering (handler → service → repository), package layout, Effective Go naming, the new-module checklist, and the bootstrap procedure with starter files in assets/. Has a Fiber version router: read go.mod, then only references/v2.md or v3.md. Use it whenever you structure a Go backend, decide which layer logic belongs in, place or reuse a shared helper, scaffold a project, set up config, DB or middleware, add a module, or check layer boundaries, even when the user only says "where should this go", "clean architecture", "set up Fiber" or names a handler, service or repository. All other backend-* skills build on it.
+  The hub skill for Arnfar backends on Bun + Elysia 1.4 + Drizzle + PostgreSQL: the layers (route, controller, use case, entity, repository), the src/ layout of arnfar-dev-template, the startup order (Vault, publisher, database, routes), manual DI, the new-module checklist, tests with bun:test fakes, and the layer-boundary smells a review looks for. Use it whenever you structure or change an Arnfar backend, decide which layer logic belongs in, place a shared helper, add a module or route, or check layer boundaries, even when the user only says "where should this go", "add an endpoint", "clean architecture" or shows a file under backend/src. Names the sibling skills for CRUD, Drizzle, DTOs, errors, auth and events.
 ---
 
-# Backend Standard (Go + Fiber)
+# Backend standard (Bun + Elysia + Drizzle)
 
-The organizing idea: **each layer has one job, and dependencies point in one direction.** When logic
-lands in the right layer, endpoints stay small, business rules stay testable, and swapping the
-database or transport never ripples outward. Most backend bugs trace back to a layer doing something
-that belongs to another.
+The reference is `arnfar-dev-template/backend` and its `backend/CLAUDE.md`; the most complete real code is `acc-arnfar-center/backend`. **The repo's own `CLAUDE.md` and one existing module of the same kind win over this skill**: read them first and follow them where they differ.
 
-This skill owns layers, layout, and bootstrap. Everything else lives in sibling skills:
+Sibling skills, read when the task needs them:
 
-- **backend-mysql** or **backend-postgres** — Squirrel queries, schema, migrations, transactions.
-  Pick by engine: `backend-postgres` when `AGENTS.md` has `Database: postgres` or `go.mod` requires
-  `github.com/jackc/pgx`; otherwise `backend-mysql`. Read only the one that applies.
-- **backend-request-response** — DTOs, nested relations, custom types, response helpers
-- **backend-error-validation** — typed errors, status codes, request validation
-- **backend-logging** — structured logging with zap
-- **backend-crud** — implement Create/Read/Update/Delete/List endpoints end-to-end
-- **backend-file-upload** — multipart upload, S3 integration
+| Need | Skill |
+|---|---|
+| a CRUD endpoint end to end | `backend-crud` |
+| Drizzle schema, migration, query, transaction, lock | `backend-postgres` |
+| `t` schemas, DTOs, response and list shapes | `backend-request-response` |
+| typed errors, the error handler, Postgres error mapping | `backend-error-validation` |
+| guards, permissions, tenant scope, API keys, quota | `backend-auth` |
+| RabbitMQ publish and consume | `backend-events` |
+| log lines | `structured-logging` |
 
----
-
-## Fiber version router — read before writing handlers
-
-This skill supports Fiber **v2** and **v3**. The module's major decides which rules apply. Sibling skills (`backend-crud`, `backend-error-validation`, `backend-file-upload`, `structured-logging`) show the v2 shape; the file below says whether to copy that shape or rewrite it.
-
-1. Take the major from `Resolved stack` in `00-brief.md` when it names Fiber. Otherwise read the require line in `go.mod`.
-2. Read the matching file **before writing any Fiber code**, and do not read the other one:
-
-| `go.mod` | Read | Starter files |
-|---|---|---|
-| `github.com/gofiber/fiber/v2` | `references/v2.md` | `assets/` |
-| `github.com/gofiber/fiber/v3` | `references/v3.md` | version-neutral files in `assets/`, Fiber files in `assets/v3/` |
-| no `go.mod` yet (a new module) | `references/v3.md` | same as v3. Set the `go` line as "Go version" says |
-| both majors, or any other major | Stop. Report the require line and ask which rules to follow. |
-
-3. A project's `conventions:` in `AGENTS.md` and its existing handlers outrank this skill. Do not change the Fiber major, and do not rewrite existing handlers onto the other major, as a side effect of a task.
-
----
-
-## Go version
-
-Latest stable is **1.27.3** (released 2026-10-19).
-
-- A new module sets its `go` line to the newest version the local toolchain runs (`go version`), 1.27.3 when it has it. When the toolchain is older, use that version and record the gap in the plan header's `Version gaps`; never set a `go` line the local `go` cannot build.
-- An existing module keeps the `go` line it already has. Do not bump it as a side effect of a task.
-- Fiber v3's own module requires Go 1.26 or newer. A Fiber v2 module may stay on an older `go` line.
-
----
-
-## The three layers
-
-Dependencies flow **one way**. A layer may call the layer below it, never the layer above.
+## 1. The layers
 
 ```
-Handler  →  Service  →  Repository  →  Database
-(HTTP)      (rules)     (SQL only)
+Route (Elysia, t schemas, guards) → Controller → Use case → Domain entity → Repository → Drizzle / HTTP
 ```
 
-**Handler** — the HTTP boundary. Parse and validate the request, pull context (auth user, etc.),
-call one service method, format the response. No business rules, no SQL. If a handler is making
-decisions about *what should happen*, that decision belongs in the service.
+| Layer | Folder | Owns | Never |
+|---|---|---|---|
+| Route | `presentation/routes/` (`t` schemas in the route file or `presentation/validation/`) | path, method, `t` schemas for body, query and params, guards, DI wiring | business rules, Drizzle |
+| Controller | `presentation/controllers/` | maps the request context (user, tenant, input) to use case calls, shapes the HTTP result | Drizzle, business rules |
+| Use case | `application/usecases/` | one business operation, its rules, its transaction boundary through the repository, events after the write | Elysia types, `set.status`, raw SQL |
+| DTO | `application/dto/` | TypeScript interfaces for use case input and output, mappers `toXxxDto(entity)` | logic, Elysia `t` |
+| Entity | `domain/entities/` | invariants of one aggregate: private constructor, `create()` validates and assigns the id, `reconstitute()` hydrates without validation; immutable, mutators return a new instance | I/O, `Date.now()` hidden inside rules (pass the clock in) |
+| Repository interface | `domain/repositories/` | what the use case needs, in domain terms | Drizzle types |
+| Repository | `infrastructure/repositories/` | Drizzle (or HTTP to a module), `toDomain(row)` and `toRow(entity)` mappers, tenant filters on every query | business rules, logging |
+| Clients | `infrastructure/clients/` | calls to CIAM, Organization, Subscription, Drive, Notification and other modules with `x-api-key` | business rules |
+| Events | `infrastructure/events/` | publisher and consumers | business rules beyond calling a use case |
+| Errors | `core/errors/` | `AppError` and its subclasses | HTTP framework imports |
 
-**Service** — the business logic. Orchestrate repositories, enforce rules (exists checks, duplicate
-checks, cascade rules), manage transactions. The only layer that decides *what is allowed* and *in
-what order*. Owns the security boundary: logs raw errors and returns **typed, user-safe errors** —
-never a raw SQL error — to the handler. See backend-error-validation.
+Dependencies point inward only: presentation → application → domain ← infrastructure. A use case imports a repository **interface**, never `Drizzle...Repository`.
 
-**Repository** — database access only. Build queries with Squirrel, execute, scan into models,
-return. No business logic and **no logger** — a repository reports problems by returning an error to
-the service. Keeping the repo logger-free stops logging from being scattered across layers.
+Some mature repos (`acc-arnfar-center`) also have routes that query `db` directly, especially for reports and paged lists. Leave existing ones alone; new code follows the layers unless the repo's `CLAUDE.md` allows a direct read model for that kind of endpoint, and then the query still lives in one function in `infrastructure/` (a read model), not inline in the route.
 
-### Why one-directional flow matters
-
-Because the repository knows nothing about HTTP and the service knows nothing about Fiber, you can
-unit-test business rules with a fake repository, and you can change response shapes without touching
-a query. When someone puts a `c.JSON(...)` in a service or a business `if` in a handler, that
-property breaks — flag it.
-
----
-
-## Folder / package layout
-
-The executable entrypoint lives under `cmd/{app}/main.go`, never as a standalone `main.go` at the
-repo root. `main` is a thin **composition root**: it wires config, logger, DB, middleware, and
-routes — no business logic. Everything else lives under `internal/`, grouped by **layer**:
+## 2. Layout
 
 ```
-{module}/
-  cmd/
-    api/main.go              entrypoint — composition root only
-  internal/
-    errors/errors.go         typed errors: status + code + safe message (backend-error-validation)
-    config/config.go         typed env config
-    database/db.go           *sql.DB pool + ping
-    middleware/
-      logging.go             request logging
-      recover.go             panic recovery
-      auth.go                auth middleware (stub in assets — replace)
-    utils/
-      response.go            FlatSuccessObject / FlatSuccess / FlatSuccessArray (success envelope only)
-      errors.go              ErrorHandler (the one error body, set in fiber.Config) + HandleError
-      validate.go            NewValidator / ValidateRequest (typed 422 with errors[])
-      pagination.go          ParsePagination / NewPageMeta
-      context.go             GetUserIDAsInt / GetUserIDAsString (+ your getters)
-      logging.go             Logger(ctx) / ErrField / ActorField: the structured-logging contract in zap
-      request.go             shared request parsing: PathID, query/body field helpers, Optional[T]
-    handlers/                HTTP handlers        — user_handler.go, product_handler.go
-    service/                 business logic       — user_service.go, product_service.go
-    repository/              database access      — user_repository.go, product_repository.go
-    models/                  DTOs + entities      — user.go, product.go
-    routes.go                central route registration
-  migrations/
-    001_init.sql
+backend/
+├── drizzle/                     generated SQL migrations + meta/_journal.json
+├── drizzle.config.ts            schema ./src/database/schema/index.ts, out ./drizzle, dialect postgresql
+├── scripts/                     seed, migrate, guards
+└── src/
+    ├── index.ts                 startup and route registration
+    ├── config.ts                lazy getters: getServiceCode(), getVaultSecretPath()
+    ├── core/errors/AppError.ts
+    ├── domain/{entities,repositories}/
+    ├── application/{usecases,dto}/
+    ├── infrastructure/{repositories,clients,events,email}/
+    ├── presentation/{routes,controllers,middleware,plugins,validation,http}/
+    ├── database/index.ts        postgres.js client + drizzle(client, { schema })
+    ├── database/schema/{index.ts,enums.ts,tables/,views/,triggers/,functions/}
+    ├── billing/                 Subscription entitlements (quota-guard)
+    └── lib/                     vault-loader, log-sanitizer, log, small plumbing
 ```
 
-Keep `config/`, `database/`, `middleware/`, `utils/` free of business rules — shared plumbing every
-feature reuses. Name files by entity and layer (`user_service.go`), so a feature reads as
-`user_handler.go` → `user_service.go` → `user_repository.go` → `models/user.go`.
+File names: `PascalCase` for classes (`CreateAccountUseCase.ts`, `AccountController.ts`, `DrizzleAccountRepository.ts`), `camelCase` for route and helper modules (`accountRoutes.ts`, `pagedList.ts`). Tests sit beside the file: `CreateAccountUseCase.test.ts`.
 
-**A feature that outgrows its layer gets a subpackage.** When one feature has more than about 10
-code files in one layer folder, move them into a subpackage of that layer, along with their tests:
-`internal/service/dashboard_*.go` → `internal/service/dashboard/`. Other layers stay flat until
-they cross the line too. A subpackage never imports its parent layer package (`service/dashboard`
-must not import `service`). If it needs something from there, move that piece into the
-subpackage or into `models`. The import goes one way only: the parent may import the subpackage.
-The 10-file line is our own rule. Go doesn't set one.
+## 3. Startup order (index.ts)
 
-DTOs, entity structs, response DTOs, and constants for an entity all live in one file:
-`internal/models/{entity}.go`.
+Strict, because the database credentials come from Vault:
 
----
+1. `await loadSecretsFromVault([getVaultSecretPath()])` (the repo's `lib/vault-loader.ts`; existing `process.env` wins).
+2. `initPublisher()` (RabbitMQ; non-blocking, the app runs without it).
+3. `await import("./database")`.
+4. Route modules through dynamic `import()` (they build repositories from `db` at module scope).
+5. `new Elysia().use(serviceAuth).use(cors).use(swagger).use(errorHandler).use(requestLogger).use(healthRoutes).use(...routes).listen(PORT)`.
 
-## New project
+**Never import `database` or a route module statically from `index.ts` or from any module loaded before step 3.** A static import reads `DATABASE_URL` before Vault has set it.
 
-No `go.mod` or `cmd/api` yet? Read `references/bootstrap.md` (bootstrap order, starter files in `assets/`, checklist) before writing code. Otherwise skip it.
+## 4. Manual DI
 
-## Middleware order
+No container. Each route file builds its graph once (or per request when the graph needs request data):
 
-Order matters — request id and logging outermost so every request gets its one line (a panic unwinds through an inner logger without a line), recovery next, auth on protected groups:
+```ts
+import { Elysia, t } from "elysia";
+import { db } from "../../database";
+import { DrizzleAccountRepository } from "../../infrastructure/repositories/DrizzleAccountRepository";
+import { CreateAccountUseCase } from "../../application/usecases/CreateAccountUseCase";
+import { AccountController } from "../controllers/AccountController";
+import { CreateAccountBody } from "../validation/accountSchemas";
+import { getServiceCode } from "../../config";
 
-```go
-app.Use(requestid.New())                   // adopt or generate X-Request-Id
-app.Use(middleware.RequestLogger(logger))  // one line per request, request logger into ctx
-app.Use(middleware.Recover())              // catch panics → 500, logged through the request logger
-app.Use(helmet.New())                      // security headers (nosniff, frame, referrer); free
-app.Use(cors.New(cors.Config{AllowOrigins: cfg.CORSAllowOrigins})) // the SPA's origin; CORS_ALLOW_ORIGINS, v3 takes []string
-// public routes here
-api := app.Group("/api/v1", middleware.Auth()) // protected group; Auth adds actor_id to the request logger
+const accountRepo = new DrizzleAccountRepository(db);
+const controller = new AccountController(new CreateAccountUseCase(accountRepo), accountRepo);
+
+export const accountRoutes = new Elysia({ prefix: `/api/${getServiceCode()}/accounts` })
+  .post("/", ({ body, headers }) => controller.create(body, headers), { body: CreateAccountBody });
 ```
 
----
+Tenant context and the verified user come from guards (`backend-auth`), never from defaults such as `x-user-id ?? "system"`.
 
-## Effective Go conventions
+## 5. Adding a new module: checklist
 
-- **Naming** — Exported `MixedCaps` (`GetByID`), unexported `mixedCaps` (`buildQuery`), interfaces
-  take the `-er` suffix, getters read `obj.Owner()` not `obj.GetOwner()`, packages are short and lowercase.
-- **Slices** — initialize with `make([]T, 0)`, not `var s []T`. Non-nil, JSON-encodes to `[]` not `null`.
-- **Pointers vs values** — required fields are values; optional/nullable fields are pointers. If it
-  can be `NULL` in the DB or absent in the payload, it's a pointer. Drives model shape, validation
-  tags, and JSON output — see backend-request-response.
-- **Errors** — check every error explicitly, never `panic` in library code. Repositories wrap with
-  `%w` for propagation; services translate to typed, user-safe errors before returning upward.
-- **Defer** — defer cleanup right after acquiring the resource (`rows.Close()`, `tx.Rollback()`).
-- **Nil checks** — check pointers before dereferencing.
+- [ ] Schema table(s) in `database/schema/tables/`, exported from `schema/index.ts`, with tenant columns when the data belongs to a tenant (`backend-postgres`)
+- [ ] Migration generated with `bun run db:generate` and reviewed; not applied to a shared database without the owner's yes
+- [ ] Entity with `create()` / `reconstitute()`, and its repository interface
+- [ ] Drizzle repository with `toDomain` / `toRow`, every query filtered by tenant
+- [ ] DTO interfaces and `toXxxDto` mappers in `application/dto`; `t` schemas in `presentation/validation/` or the route file (`backend-request-response`)
+- [ ] One use case per operation; typed errors only (`backend-error-validation`)
+- [ ] Controller and route file; guard and permission per route (`backend-auth`); registered in `index.ts` by dynamic import
+- [ ] Events published after the write, consumers idempotent (`backend-events`)
+- [ ] Use case tests with hand-made fakes; route test for each guard and each error status the contract lists
+- [ ] `bunx tsc --noEmit` and `bun test` pass (or the repo's own scripts, such as `bun run test:unit`)
 
----
+## 6. Tests
 
-## Adding a new module — checklist
+- `bun:test` (`describe`, `it`, `expect`, `mock`), files beside the source.
+- Use cases get fakes built from the interface, every method a `mock`, overridable per test:
 
-Build bottom-up so each layer compiles against something real:
+```ts
+import { describe, expect, it, mock } from "bun:test";
+import type { AccountRepository } from "../../domain/repositories/AccountRepository";
+import type { Account } from "../../domain/entities/Account";
+import { CreateAccountUseCase } from "./CreateAccountUseCase";
+import { ConflictError } from "../../core/errors/AppError";
 
-1. **Model** — `internal/models/{entity}.go` (DTOs + entity, values vs pointers, `json`+`db` tags)
-2. **Repository** — `internal/repository/{entity}_repository.go` (Squirrel, no logger)
-3. **Service** — `internal/service/{entity}_service.go` (exists/duplicate checks, typed errors)
-4. **Handler** — `internal/handlers/{entity}_handler.go` (thin HTTP layer)
-5. **Routes** — register in `internal/routes.go`
-6. **Docs** — Swagger/OpenAPI annotations
-7. **Tests** — per layer
-
-For the concrete code of steps 1–5, use **backend-crud**.
-
-## Context extraction
-
-Handlers read request context through typed helpers in `internal/utils`, not raw `c.Locals(...).(T)`:
-
-```go
-userID, err := utils.GetUserIDAsInt(c) // warns through the request logger itself
-if err != nil {
-    return errors.Unauthorized("authentication required") // typed 401, written by ErrorHandler
+function makeRepo(overrides: Partial<AccountRepository> = {}): AccountRepository {
+  return {
+    findById: mock(async () => null),
+    findByCode: mock(async () => null),
+    findAll: mock(async () => ({ items: [], total: 0 })),
+    save: mock(async (a: Account) => a),
+    update: mock(async (a: Account) => a),
+    ...overrides,
+  };
 }
+
+describe("CreateAccountUseCase", () => {
+  it("refuses a duplicate code", async () => {
+    const repo = makeRepo({ findByCode: mock(async () => ({ id: "x" }) as never) });
+    await expect(
+      new CreateAccountUseCase(repo).execute({ code: "1100", name: "Cash", hofId: "h", comId: "c", branchId: "b" }),
+    ).rejects.toBeInstanceOf(ConflictError);
+  });
+});
 ```
 
-Add project-specific getters (`GetTenantID`, `GetRole`, …) alongside it in `internal/utils`.
+- Route tests build a small `new Elysia().use(errorHandler).use(routes)` with fake guards (`new Elysia().derive({ as: "global" }, () => ({ user: {...} }))`) and call `app.handle(new Request(...))`.
+- A test that needs PostgreSQL uses the repo's disposable test database scripts (`acc-arnfar-center`: `test:db:create`, `test:db`, `test:db:destroy`) and refuses any database whose name does not end in `_test`. Never a shared dev database.
 
-## Testing
+## 7. Shared helpers: reuse before you write
 
-- **Service** — unit tests with a fake/mock repository (most tests live here).
-- **Repository** — integration tests against a real (or containerized) database.
-- **Handler** — tests with a mocked service, asserting status codes and response shape.
-- Table-driven tests, named by behavior: `TestCreateUser_DuplicateEmail`.
+Search before writing anything not specific to the feature (`rg -n -i` with two or three synonyms):
+- the repo: `src/core`, `src/lib`, `presentation/http/` (for example `pagedList.ts`), `infrastructure/clients/`;
+- `@arnfar-platform/shared` (`node_modules/@arnfar-platform/shared/src`): middleware (`requireApiKey`, `requirePermission`, `requireSession`), events, Vault loader, Drive and Notification clients, `ModuleClient`, logger;
+- `@arnfar-platform/ciam-client`: `ciamGuard`, `requireRole`, `requireServiceAccess`.
 
-### Where test files go
+Never copy a library function into the repo, and never edit `node_modules`. A library change is another repo's change (a contract change in the platform's terms).
 
-Go's own rule (go.dev/doc/code#Testing, pkg.go.dev/testing): a test is a `_test.go` file in the
-**same directory** as the code it tests. Go has no official `test/` folder.
+## 8. Layer-boundary smells (review checklist)
 
-| Test | File | Package |
-|---|---|---|
-| Unit test of `x.go` | `x_test.go` next to it: `internal/service/user_service.go` → `internal/service/user_service_test.go` | `service` (same package) when it needs unexported code; else `service_test` |
-| Handler (mocked service, `app.Test`) | `internal/handlers/user_handler_test.go` | `handlers_test` |
-| Repository against a real DB | `internal/repository/user_repository_test.go`, first line `//go:build integration` | `repository` |
-| Whole router through HTTP (route wiring, middleware order) | next to the code that builds the router, `//go:build integration` when it needs a DB | that package |
-| Fixtures (JSON, SQL, golden files) | `testdata/` inside the package directory; the go tool ignores that folder | — |
-| Fakes and helpers shared by 2+ packages | `internal/testutil/` (a normal package; only `_test.go` files import it) | `testutil` |
-
-Rules:
-- One code file, one test file: `board_handler.go` → `board_handler_test.go`. Put each case in a
-  `t.Run` subtest inside that file. Don't start a new file per case (`board_patch_test.go`,
-  `board_order_test.go`, …). A file with no matching code file is wrong.
-- Default to the black-box package (`service_test`). Use the same package (`service`) only when
-  the test needs unexported code.
-- Never put tests in `cmd/api`. `main` only wires, so there is nothing there to test. Tests in
-  `package main` can't be imported or split up, and the folder fills up with every feature's HTTP
-  tests. If a test needs the full app, move the app builder (`newApp`, routes) out of `main` into
-  an `internal/` package and test it there.
-- Gate integration tests one way: `//go:build integration` plus one env var
-  (`TEST_DATABASE_URL`) that each test skips on when it's empty. `go test ./...` runs unit tests
-  only. `go test -tags integration ./...` runs everything.
-- No top-level `test/`, `tests/`, `smoke/` or `__tests__/` folder for Go. (`golang-standards/project-layout`
-  allows `/test`, but says it is not an official standard; we don't use it.)
-
----
-
-## Shared helpers — reuse before you write
-
-Handlers, services and repositories each share one Go package, so an unexported function in one
-file can be called from every other file in that package. That compiles, hides duplication, and
-couples features to each other. Rules:
-
-- **Search first.** Before writing any function that is not specific to the feature (parsing a
-  path, query or body value, pagination, id or date handling, mapping), run `rg -n -i` with two or
-  three synonyms over `internal/utils` and the sibling files of the same layer. Reuse it, or extend
-  it in place.
-- **Where it lives.** Used by more than one file → `internal/utils/`, in a file named for the
-  concern (`request.go`, `pagination.go`). Never in the handler, service or repository file of the
-  first feature that needed it. Used by exactly one file → unexported in that file.
-- **No cross-file calls to private helpers.** A handler never calls an unexported function defined
-  in another handler file. Move it to `utils` and update its callers.
-- **One helper per job.** Parsers that differ only by a limit are one function with a parameter
-  (`utils.PathID(raw, max)`), not `adjustmentPathID`, `purchasePathID` and `promotionPathID`.
-- **Name by what it provides.** Do not add new packages called `util`, `common` or `helper`; a new
-  shared package is named for its job (`pagination`, `money`).
-- **Check mechanically.** Put `golangci-lint run` with `dupl` (duplicate code) and `depguard`
-  (forbidden imports) in the project's `verify:` command, so a duplicate fails the build instead of
-  waiting for a review.
-
----
-
-## Layer-boundary smells to catch in review
-
-| Smell | Why it's wrong | Fix |
-|---|---|---|
-| SQL or Squirrel in a handler/service | DB access is the repository's job | Move to repository |
-| Business `if` / rule in a handler | Handlers only marshal HTTP | Move to service |
-| `c.JSON` / Fiber types in a service | Services know nothing about transport | Return data/error; let handler format |
-| Logger in a repository | Logging is centralized in service/handler | Return the error; service logs it |
-| Raw `err` / SQL text returned to client | Leaks schema, a security risk | Service returns a typed, user-safe error |
-| Row read or changed by id alone where the contract's `Who:` says `own` | IDOR: any caller reaches any row | Owner id from `utils.GetUserIDAsInt` in the WHERE (or a role check in middleware) |
-| Required field typed as pointer | Breaks validation and intent | Value for required, pointer for optional |
-| Handler calls an unexported helper defined in another handler file | Hidden coupling; one Go package makes it compile | Move it to `utils`, update the callers |
-| Two helpers that differ only by a constant or a name | Copies drift apart | One function with a parameter |
-| Handler reads body, query or path input and skips `ValidateRequest` | Unvalidated input reaches the service | Bind into a DTO and validate (backend-error-validation) |
+| Smell | Why it matters |
+|---|---|
+| Drizzle, `sql\`\`` or `db` outside `infrastructure/` and `database/` (new code) | rules and queries tangle; tenant filters get missed |
+| Business rule in a route or controller | cannot be tested without HTTP; duplicated across routes |
+| Elysia types (`Context`, `set`, `t`) in a use case or entity | the core depends on the framework |
+| A logger in a repository | double logging; the boundary logs (`structured-logging`) |
+| A raw error, Postgres message or stack in a response | leaks schema and data (`backend-error-validation`) |
+| A query on tenant data without its `hof_id` / `com_id` / `branch_id` filter | cross-tenant read or write |
+| Tenant or user id taken from a header without the tenant guard, or defaulted (`?? "system"`) | forged tenant, unattributed writes |
+| A static import of `database` before Vault loads | wrong or missing credentials at startup |
+| `throw new Error(...)` for an expected outcome | becomes a 500; use a typed error |
+| An event published before the transaction commits | consumers act on data that may roll back (`backend-events`) |
+| Money summed with `parseFloat` or JS numbers | rounding drift in a ledger (`backend-postgres`) |

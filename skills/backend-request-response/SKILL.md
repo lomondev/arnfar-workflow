@@ -1,271 +1,88 @@
 ---
 name: backend-request-response
 description: >-
-  DTO and payload conventions for Go + Fiber APIs — request/response struct design, values vs
-  pointers for required/optional fields, json+db tags, nested related objects instead of bare FK
-  ids, custom string types for enums/constants, and the response helpers for single/list/array
-  payloads. Use this whenever you design or review an API request or response, name a DTO, decide a
-  field should be a pointer, shape nested relations, replace hardcoded strings with typed constants,
-  or pick a response envelope — even if the user only says "design this endpoint's payload", "what
-  should the JSON look like", "add a field", or shows a request struct without mentioning DTOs.
+  Request and response shapes for Arnfar Bun + Elysia APIs: camelCase JSON, Elysia t schemas for body, query and params in presentation/validation, plain TypeScript DTO interfaces and toXxxDto mappers in application/dto, the response conventions (the object itself, lists as { items, total, page } or paged { items, total } with limit and offset), nested related objects instead of bare ids, bilingual names ({ lo, en }), money and dates on the wire, and string-literal unions for fixed sets. Use it whenever you design or review an endpoint's request or response, name a DTO, choose optional versus nullable, shape a list or a nested relation, or replace a hard-coded status string, even when the user only says "what should this endpoint return" or "add pagination".
 ---
 
-# Backend Request / Response
+# Request and response (Elysia)
 
-The payload is the contract. Get the struct shapes right and validation, DB scanning, and client
-expectations all fall into line; get them wrong and every layer downstream compensates. Two ideas do
-most of the work: **values vs pointers encodes required vs optional**, and **responses name their
-entity and nest their relations** instead of leaking raw ids.
+The repo's existing endpoints of the same kind win: open one before designing a new shape, and match it.
 
-## JSON naming convention: camelCase
+## 1. Naming and placement
 
-All API request and response JSON fields MUST use **camelCase** naming convention.
+- JSON is **camelCase** on the wire (`normalBalance`, `parentId`, `createdAt`). Database columns are snake_case; the repository maps them (`backend-postgres`).
+- `application/dto/<Feature>Dto.ts`: TypeScript interfaces (`AccountDto`, `CreateAccountInput`, `UpdateAccountInput`) and mappers `toAccountDto(entity): AccountDto`. No Elysia import.
+- `presentation/validation/<feature>Schemas.ts` (or the route file for one route): the `t` schemas (`CreateAccountBody`, `AccountParams`, `ListAccountsQuery`). Keep each schema and its input interface in step: `Static<typeof CreateAccountBody>` must be assignable to `CreateAccountInput`, checked by a type-level line in the schema file:
 
-- `json:"fieldName"` — camelCase for the API field name
-- `db:"column_name"` — snake_case for the database column name (matches DB schema)
+```ts
+import { t, type Static } from "elysia";
+import type { CreateAccountInput } from "../../application/dto/AccountDto";
 
-```go
-type User struct {
-    ID        int     `json:"id" db:"id"`
-    Username  string  `json:"username" db:"username"`
-    FirstName string  `json:"firstName" db:"first_name"`
-    LastName  string  `json:"lastName" db:"last_name"`
-    Email     string  `json:"email" db:"email"`
-    Avatar   *string `json:"avatar,omitempty" db:"avatar"` // nullable column ⇒ pointer
-}
+export const CreateAccountBody = t.Object(
+  {
+    code: t.String({ minLength: 1, maxLength: 20 }),
+    name: t.String({ minLength: 1, maxLength: 200 }),
+    type: t.Union([t.Literal("asset"), t.Literal("liability"), t.Literal("equity"), t.Literal("income"), t.Literal("expense")]),
+    currency: t.Optional(t.String({ minLength: 3, maxLength: 3 })),
+    parentId: t.Optional(t.String({ format: "uuid" })),
+    description: t.Optional(t.String({ maxLength: 500 })),
+  },
+  { additionalProperties: false },
+);
+
+/** Fails to compile when the schema and the use case input drift apart. */
+const _bodyMatchesInput: (b: Static<typeof CreateAccountBody>) => CreateAccountInput = (b) => b;
+void _bodyMatchesInput;
 ```
 
-This keeps the API consistent with JavaScript/TypeScript conventions (camelCase) while matching
-database column naming conventions (snake_case).
+## 2. Request rules
 
-## Where DTOs and entities live
+- Required fields are plain; optional ones `t.Optional`; a field a client may clear is `t.Optional(t.Nullable(...))` and the contract says so.
+- Never accept tenant ids (`hofId`, `comId`, `branchId`), the actor (`createdBy`), `status` transitions or computed totals in a create or update body. Tenant and actor come from the guards (`backend-auth`); status changes are their own action endpoints (`POST /:id/post`, `/:id/void`).
+- Bilingual text is an object `{ lo: string; en?: string }` when the table stores both; the repo's `nameSchemas` (or equivalent) defines it once. Reuse it.
+- Money: whole kip for LAK as an integer (`amountLak`), other currencies as a decimal string with the scale the table uses (`"12.50"`), plus the currency code. Never a float.
+- Dates without time: `YYYY-MM-DD` strings (`t.String({ format: "date" })`); instants: ISO 8601 with `Z`.
 
-All request DTOs, the entity struct, response DTOs, and constants for an entity belong in one file:
+## 3. Response rules
 
-```
-internal/models/{entity}.go   ← e.g. internal/models/user.go
-```
+There is no success envelope. A route returns the thing itself:
 
-One file per entity — `CreateUserRequest`, `UpdateUserRequest`, `User`, `UserStatus` constants, and
-any `UserResponse` structs all live together. This keeps the full data contract for an entity in one
-place and makes the layer dependency clear: `models/` is imported by handlers, service, and
-repository; it imports nothing from those layers.
+| Endpoint | Status | Body |
+|---|---|---|
+| `GET /:id` | 200 | the DTO |
+| `POST /` | 201 | the created DTO |
+| `PUT` / `PATCH /:id` | 200 | the updated DTO |
+| `POST /:id/<action>` | 200 | the DTO after the action |
+| `DELETE /:id` | 204 | nothing (or 200 with the DTO when the contract needs the final state) |
+| list | 200 | `{ items, total, page, limit }` |
+| server-paged table | 200 | `{ items, total }` (+ `tabCounts` where the screen has tabs) |
+| errors | 4xx/5xx | `{ error: { code, message, statusCode, params? } }` (`backend-error-validation`) |
 
-## Request DTOs
+Set the status with `set.status = 201` in the route (or return `status(201, dto)` where the repo uses Elysia's `status` helper); the use case returns plain data.
 
-Name them `{Action}{Entity}Request` — `CreateUserRequest`, `UpdateUserRequest`.
+### Lists
 
-- **Required field → value type** (`string`, `int`) with a `required` validation tag.
-- **Optional field → pointer type** (`*string`, `*int`) with `omitempty`. A pointer is how you tell
-  "absent" from "present but zero" — a required field can never be nil, an optional one distinguishes
-  "not sent" from `""` or `0`.
-- The id for an update lives in the **URL**, not the body.
-- **ALL JSON field names MUST be camelCase**
+Two forms exist; use the one the screen needs and the repo already has:
 
-```go
-type CreateUserRequest struct {
-    Username    string  `json:"username" validate:"required,min=3,max=50"`
-    Email       string  `json:"email" validate:"required,email"`
-    FullName    string  `json:"fullName" validate:"required,min=2,max=100"`
-    Role        string  `json:"role" validate:"required,oneof=admin user"`
-    PhoneNumber *string `json:"phoneNumber" validate:"omitempty,min=8,max=20"` // optional
-    Avatar      *string `json:"avatar" validate:"omitempty,url"`              // optional
-}
-```
+- **Page lists**: query `page` (default 1) and `limit` (default 50, maximum 200), `offset = (page - 1) * limit`, response `{ items, total, page, limit }`.
+- **Server-paged tables** (large tables with column filters): `acc-arnfar-center/backend/src/presentation/http/pagedList.ts` (`pagedQueryFields`, `pageWindow`, `ilikeContains`, `ilikePrefix`): query `limit` (default 30, maximum 200) and `offset`, response `{ items, total }`. Text filters are escaped `ILIKE` matches; reuse the helper instead of writing `%${value}%`.
 
-Validation tags are covered in **backend-error-validation**; the required/optional *shape* is what
-this skill fixes.
+Every list has a stable order with a unique tie-breaker (`ORDER BY created_at DESC, id DESC`); otherwise rows repeat or vanish between pages. `total` comes from the same filters as `items`.
 
-## Query, path and partial-update input
+### Nested relations
 
-The body is not the only input. Query strings and path ids are bound into a DTO and validated
-before the service call, the same way as a body.
+A related record the screen shows is an object, not a bare id: `parent: { id, code, name } | null`, `createdBy: { id, name }`. Fetch them with a join or one batched query per relation in the repository; never one query per row (N+1). Keep nesting one level deep; a deeper need is its own endpoint.
 
-- **Bind into a DTO, then validate.** Fiber v3: `c.Bind().Query(&q)` with `query:"pageSize"` tags,
-  `c.Bind().URI(&p)` with `uri:"id"` tags. Fiber v2: `c.QueryParser`, `c.ParamsParser` (tag
-  `params`); see the Fiber reference that `backend-standard` selects. Put `validate` tags on the same
-  struct and call `utils.ValidateRequest`.
+### Fixed sets
 
-```go
-type ListUsersQuery struct {
-    Page     int    `query:"page"     validate:"omitempty,min=1"`
-    PageSize int    `query:"pageSize" validate:"omitempty,min=1,max=100"`
-    Keyword  string `query:"keyword"  validate:"omitempty,max=100"`
-}
+Statuses and types are string-literal unions shared by the DTO and the `t` schema (`type JournalStatus = "draft" | "posted" | "voided"`), declared once in `domain/valueObjects/`. Never compare against a string typed inline at the call site.
 
-type UserURI struct {
-    ID int `uri:"id" validate:"required,min=1"`
-}
-```
+## 4. Checklist
 
-- **camelCase everywhere.** `query` and `uri` tag names follow the same camelCase rule as `json`.
-  The shared validator reports `errors[].field` from the tag name, so its `RegisterTagNameFunc`
-  must try `json`, then `query`, then `uri`.
-- **No local wrappers.** Do not write a `strconv.Atoi` wrapper per handler or per entity. A bare
-  id with an upper limit uses the shared `utils.PathID(raw, max)`; everything else goes through a DTO.
-- **Missing vs `null` (PATCH).** A plain struct cannot tell "key absent" from `null`. Use the shared
-  `utils.Optional[T]` in the DTO instead of parsing `map[string]json.RawMessage` in each handler:
-
-```go
-// internal/utils/request.go — defined once
-type Optional[T any] struct {
-    Set   bool // key present in the JSON
-    Null  bool // key present with null
-    Value T
-}
-
-func (o *Optional[T]) UnmarshalJSON(b []byte) error {
-    o.Set = true
-    if string(b) == "null" {
-        o.Null = true
-        return nil
-    }
-    return json.Unmarshal(b, &o.Value) // wrong type → error → 400
-}
-
-type UpdateUserRequest struct {
-    PhoneNumber Optional[string] `json:"phoneNumber"`
-}
-```
-
-- **Required, but zero is valid.** `required` rejects `0` and `false`, so a value-typed field cannot
-  be "required and may be 0". For that rare case use a pointer with `required,min=0` and say why in
-  a comment. It is the one exception to "required = value".
-
-## Entity models & tags
-
-The entity struct (what the repository scans into and the service returns) carries **both** tags:
-
-- `json:"camelCase"` — the API field name (MUST be camelCase)
-- `db:"column_name"` — **required**, must match the DB column exactly (snake_case), or scans silently break.
-
-```go
-type User struct {
-    ID        int     `json:"id" db:"id"`
-    Username  string  `json:"username" db:"username"`
-    FirstName string  `json:"firstName" db:"first_name"`
-    LastName  string  `json:"lastName" db:"last_name"`
-    Email     string  `json:"email" db:"email"`
-    Avatar   *string `json:"avatar,omitempty" db:"avatar"` // nullable column ⇒ pointer
-}
-```
-
-Nullable column ⇒ pointer field — this is the same rule as the DB side (see backend-mysql / backend-postgres), kept in
-sync so a `NULL` scans cleanly and serializes to omitted/`null` rather than crashing.
-
-## Nested related objects, not bare FK ids
-
-A response returns related entities as **nested objects**, not lone foreign-key ids. `categoryId: 3`
-forces the client into a second lookup; `{"category": {"id": 3, "name": "..."}}` is self-describing.
-
-```json
-{
-  "id": 1,
-  "name": "Example",
-  "category": { "id": 3, "name": "Hardware" },
-  "supplier": { "id": 10, "name": "Acme Supply" }
-}
-```
-
-- **Required relation** (always present) → value type, built from an `INNER JOIN`.
-- **Optional relation** (may be `NULL`) → pointer type, built from a `LEFT JOIN`, populated only
-  when the joined row is present.
-- Keep nesting shallow (2–3 levels). Deep trees are hard to scan and usually signal a missing
-  endpoint.
-- **ALL nested object fields MUST use camelCase**
-
-The repository scanning pattern for nested objects — scan into intermediates, then build — lives in
-**backend-crud**, because it's tied to the query.
-
-## Response DTOs & naming
-
-Name responses `{Entity}Response`, and **name the payload key after the entity** — `"user"`,
-`"vehicle"` — never a generic `"data"` or `"items"`. A named key is self-documenting and consistent
-across the API; `"data"` tells the client nothing.
-
-Use the shared helpers so the envelope stays uniform across every endpoint:
-
-| Helper | Use for |
-|---|---|
-| `utils.FlatSuccessObject(c, msg, "user", user)` | a single object |
-| `utils.FlatSuccess(c, msg, ...)` | a payload with metadata (e.g. a list + pagination) |
-| `utils.FlatSuccessArray(c, msg, "users", users)` | a bare array |
-
-Singular key for one (`"user"`), plural for a collection (`"users"`).
-
-## Custom types for enums / fixed sets
-
-Never hardcode a status/type/role string in more than one place. Define a custom string type plus a
-`const` block — the compiler then keeps every use consistent, and the value serializes and stores as
-the plain string:
-
-```go
-type UserStatus string
-
-const (
-    UserStatusActive   UserStatus = "active"
-    UserStatusInactive UserStatus = "inactive"
-)
-```
-
-- **Validation** — `oneof=active inactive` in the tag.
-- **DB** — stored as the string value (pairs with a MySQL `ENUM`, or a Postgres `TEXT` + `CHECK`; see backend-mysql / backend-postgres).
-- **JSON** — serialized as the string (camelCase field names, string values remain lowercase).
-- **When** — any fixed set of values (status, type, role, kind). If you're about to type the same
-  literal string in two files, make it a constant.
-
-## Complete example: camelCase throughout
-
-```go
-// internal/models/user.go
-
-type CreateUserRequest struct {
-    Username     string  `json:"username" validate:"required,min=3,max=50"`
-    Email        string  `json:"email" validate:"required,email"`
-    FirstName    string  `json:"firstName" validate:"required,min=2,max=50"`
-    LastName     string  `json:"lastName" validate:"required,min=2,max=50"`
-    PhoneNumber  *string `json:"phoneNumber" validate:"omitempty,min=8,max=20"`
-}
-
-type User struct {
-    ID           int        `json:"id" db:"id"`
-    Username     string     `json:"username" db:"username"`
-    Email        string     `json:"email" db:"email"`
-    FirstName    string     `json:"firstName" db:"first_name"`
-    LastName     string     `json:"lastName" db:"last_name"`
-    PhoneNumber  *string    `json:"phoneNumber,omitempty" db:"phone_number"`
-    Status       UserStatus `json:"status" db:"status"`
-    CreatedAt    time.Time  `json:"createdAt" db:"created_at"`
-    UpdatedAt    time.Time  `json:"updatedAt" db:"updated_at"`
-}
-
-type UserStatus string
-
-const (
-    UserStatusActive   UserStatus = "active"
-    UserStatusInactive UserStatus = "inactive"
-)
-```
-
-## Pitfalls
-
-**❌ Don't**
-- Use snake_case in JSON field names — MUST be camelCase
-- Pointer for a required field, or value for a nullable one
-- Missing `db` tags (scans break) or missing `json` tags
-- Return a bare FK id when the client needs the related object
-- Generic `"data"` / `"items"` response keys
-- Hardcode enum strings across files
-- Deep-nest relations (4+ levels)
-- Write a parse helper inside one handler file that other handlers then call
-- Parse raw JSON by hand in every handler, or add a per-entity `strconv.Atoi` wrapper
-
-**✅ Do**
-- **ALL JSON fields MUST use camelCase** (`json:"firstName"`, `json:"phoneNumber"`)
-- **DB tags MUST use snake_case** (`db:"first_name"`, `db:"phone_number"`)
-- Value = required, pointer = optional/nullable — everywhere, consistently
-- Both `json` (camelCase) and `db` (snake_case) tags on entity fields
-- Nested objects for relations (value+INNER for required, pointer+LEFT for optional)
-- Entity-named response keys, singular vs plural
-- Custom types + `const` for every fixed value set
-- Bind and validate query and path input like the body; share parsing helpers from `internal/utils`
+- [ ] Same shape as the repo's existing endpoint of the same kind
+- [ ] `t` schema with bounds and `additionalProperties: false`; matches the input interface at compile time
+- [ ] No tenant, actor, status or computed field in a create or update body
+- [ ] Response is the DTO (or the list form); status codes as in the table
+- [ ] Lists have a stable order and bounded `limit`
+- [ ] Relations nested one level, fetched without N+1
+- [ ] Money and dates in the wire formats above

@@ -29,7 +29,7 @@ import { getLogger } from '@/lib/log-context'   // structured-logging — reques
 
 /**
  * The only error shape that crosses the server→client boundary.
- * `status` mirrors the Go API's status codes so `useAPIErrorTranslator`
+ * `status` mirrors the backend API's status codes so `useAPIErrorTranslator`
  * can translate it with `translateBusinessError(status, message)`.
  * Must be JSON-serializable.
  */
@@ -213,7 +213,7 @@ The same service is what Server Components `await` for reads, so there's exactly
 
 ## 3. Mapping backend 422s to field errors
 
-The Go API returns field-level validation as a `details` array of strings (`"name is required"`, `"email must be a valid email address"` — see `backend-error-validation`). Left alone, those land in a toast. Mapped, they land under the right input.
+The backend API returns field-level validation as a `details` array of strings (`"name is required"`, `"email must be a valid email address"` — see `backend-error-validation`). Left alone, those land in a toast. Mapped, they land under the right input.
 
 ```ts
 // src/shared/utils/action-errors.ts
@@ -347,7 +347,7 @@ Chaining rules TypeScript enforces: `.useValidated()` requires a prior `.inputSc
 | Nested object fields in the form | `.inputSchema(schema, { handleValidationErrorsShape: (ve) => formatValidationErrors(ve) })` — `flattened` drops anything deeper than one level |
 | Let a server error hit an error boundary instead of a toast | `.action(fn, { throwServerError: true })` |
 | Server-side side effect on success/failure (audit, analytics) | `.action(fn, { onSuccess, onError, onSettled, onNavigation })` — these run on the server and are guaranteed to complete |
-| Validate what the action returns | `.outputSchema(z.object({ id: z.number() }))` — useful when the Go API's response shape is the contract you care about |
+| Validate what the action returns | `.outputSchema(z.object({ id: z.number() }))` — useful when the backend API's response shape is the contract you care about |
 | Extra argument that isn't user input (e.g. an id bound at render) | `.bindArgsSchemas([z.string().uuid()])` then `action.bind(null, id)` |
 
 ---
