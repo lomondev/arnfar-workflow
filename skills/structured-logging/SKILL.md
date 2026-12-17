@@ -1,277 +1,165 @@
 ---
 name: structured-logging
 description: >-
-  The Arnfar logging contract: the shape of every log line in every service (Next.js/TypeScript and Go/Fiber): field names, level policy, request-id propagation, redaction, event naming, what not to log. Read before writing, editing or reviewing any code that emits a log or reports an error, even when the user says only "add a console.log", "handle this error", "why can't I find this request in the logs" or "clean up these logs", and whenever code with console.log, fmt.Println, log.Printf or ad-hoc logger.info strings is touched: untyped logging drifts from the contract unless checked here. Tracing and metrics are out of scope.
-version: 1.0.0
+  The Arnfar logging contract: the shape of every log line in every service, built on createLogger from @arnfar-platform/shared (Bun + Elysia backends, Next.js server code; Rust services mirror the names): field names, level policy, x-request-id propagation, the err object, redaction, event naming, what not to log. Read before writing, editing or reviewing any code that emits a log or reports an error, even when the user says only "add a console.log", "handle this error", "why can't I find this request in the logs" or "clean up these logs", and whenever code with console.log, console.error or ad-hoc string logging is touched: untyped logging drifts from the contract unless checked here. Tracing and metrics are out of scope.
+version: 2.0.0
 ---
 
 # Structured Logging (Arnfar)
 
-Every Arnfar service writes **one JSON object per line to stdout**. The
-container runtime (Coolify → Docker) collects it. No log files, no log
-shipping code inside the app, no transports.
+Every Arnfar service writes **one JSON object per line to stdout** in production and a pretty line in development. The container runtime collects stdout; no log files, transports or shipping code in the app.
 
-The value of this skill is not that logs exist — it is that a log line from
-the Next.js BFF and a log line from the Go API can be joined on the same
-field, with the same name, and read as one story. That only works if every
-service agrees on the schema. **The schema below is the contract; deviating
-from it in one service silently breaks querying for all of them.**
+The library is `createLogger` from `@arnfar-platform/shared` (`shared/src/lib/logger.ts`). Its keys are the contract: a line from one service and a line from another can then be joined on the same field and read as one story. **The schema below is the contract; deviating from it in one service breaks querying for all of them.**
 
-> **Scope boundary.** This skill owns *what a log line looks like*. It does
-> not own distributed tracing (OpenTelemetry spans) or metrics — those were
-> evaluated and deliberately deferred; see [Deliberately out of scope](#deliberately-out-of-scope).
-> TypeScript style inside the logger module stays with `typescript-conventions`.
+> **Where the code is today.** Most backends still log with `console.log` text lines (the template's `presentation/plugins/logger.ts`). That is the state to move away from, not a pattern to copy. Change logging where the task touches it; do not rewrite a whole service's logging inside an unrelated task.
 
 ---
 
 ## The contract
 
-Ten fields. Five are mandatory on every line.
+The logger writes the first four keys itself. `request_id`, `actor_id` and the rest are fields you bind or pass.
 
 | Field | Req | Type | Notes |
 |---|:--:|---|---|
-| `time` | ✅ | ISO 8601 string | `2026-08-21T08:14:22.108Z`. Always UTC, always milliseconds. |
-| `level` | ✅ | lowercase string | `debug` `info` `warn` `error`. Never numeric. |
-| `service` | ✅ | string | Deploy unit, kebab-case: `shop-bff`, `shop-api`, `report-api`. |
-| `env` | ✅ | string | `local` `dev` `staging` `prod`. |
-| `message` | ✅ | string | **Static** lowercase phrase. See [Message discipline](#message-discipline). |
-| `request_id` | ⬤ | UUID string | Mandatory on anything inside a request. Absent only for startup/shutdown/cron. |
-| `actor_id` | ⬤ | string | Mandatory on a line written inside a request that has an authenticated user: the user or staff id, as a string. Absent before auth and outside requests. |
-| `event` | ○ | dotted string | Machine-queryable name: `slip.verify`, `session.refresh`. |
-| `err` | ○ | object | Only on `level: error` / `warn`. Shape fixed — see [Errors](#errors). |
-| `duration_ms` | ○ | integer | Any operation that took measurable time. Integer, never float, never a string. |
+| `timestamp` | ✅ | ISO 8601 string | Written by the logger (`new Date().toISOString()`): UTC, milliseconds. |
+| `level` | ✅ | lowercase string | `debug` `info` `warn` `error`. Written by the logger. |
+| `module` | ✅ | string | The deploy unit: the repo folder name (`acc-arnfar-center`, `hr-module`). Set once in the service's `log.ts`, never per call. |
+| `msg` | ✅ | string | **Static** lowercase phrase. See [Message discipline](#message-discipline). |
+| `env` | ✅ | string | `local` `dev` `staging` `prod`, bound once in `log.ts` from `APP_ENV`. |
+| `request_id` | ⬤ | string | Mandatory on every line inside a request. Absent only for startup, shutdown, consumers and cron (those carry `job_id` or `message_id`). |
+| `actor_id` | ⬤ | string | Mandatory on a line written after authentication: the CIAM user id or the calling service's key id, as a string. |
+| `tenant` fields | ⬤ | strings | `hof_id`, `com_id`, `branch_id` on every line about tenant data, as the repo names them. |
+| `event` | ○ | dotted string | Machine-queryable name: `journal.post`, `payrun.approve`. |
+| `err` | ○ | object | Only on `warn` / `error`. Fixed shape, see [Errors](#errors). |
+| `duration_ms` | ○ | integer | Any operation that took measurable time. Integer, never a float or a string. |
 
-Everything else is a free-form domain field. Rules for those:
+Rules for every other field:
 
-- **`snake_case`.** Go and OTel semantic conventions both use it; picking it
-  everywhere means one query syntax instead of two.
-- **IDs are strings — always.** Identity-provider user/org IDs (Zitadel, for example) exceed `Number.MAX_SAFE_INTEGER`
-  and silently lose precision when JS treats them as numbers. `"user_id": "289471029384710"`,
-  never `289471029384710`.
-- **Suffix the unit** when a number has one: `duration_ms`, `size_bytes`, `amount_kip`.
-  A bare `duration` is unreadable six months later.
-- **No nesting beyond one level.** `{"merchant": {"id": "..."}}` costs an
-  index and a harder query for nothing. Flatten to `merchant_id`.
+- **`snake_case`.** One query syntax across TypeScript and Rust.
+- **IDs are strings, always.** Identity-provider ids exceed `Number.MAX_SAFE_INTEGER`. `"user_id": "289471029384710"`.
+- **Suffix the unit**: `duration_ms`, `size_bytes`, `amount_lak` (whole kip), `amount_usd_minor`.
+- **One level of nesting at most**, and only for `err`. Flatten the rest: `journal_id`, not `{ journal: { id } }`.
 
-### Reserved names — never use for domain data
+### Reserved names: never in a data object
 
-`time` `level` `service` `env` `message` `request_id` `actor_id` `event` `err` `duration_ms`
-`hostname` `pid`.
+`timestamp` `level` `module` `msg` `env` `request_id` `actor_id` `event` `err` `duration_ms`.
 
-Also avoid `msg`, `error`, `ts`, `timestamp`, `requestId`, `traceId` — these are
-the *defaults* of common libraries and will collide with the contract if a
-library is configured carelessly. Configure the library to emit the contract
-names instead of accepting its defaults.
+The shared logger spreads your data **after** its own keys (`{ level, module, msg, timestamp, ...bindings, ...data }`), so a data object with `level`, `msg`, `module` or `timestamp` silently overwrites the real value. Also avoid `message`, `error`, `time`, `requestId`, `traceId`, `correlationId`: they are other libraries' defaults and split one field into two.
 
 ---
 
 ## Levels
 
-Choosing a level is choosing who gets woken up. Use this test:
+Choosing a level is choosing who gets woken up.
 
 | Level | Test | Examples |
 |---|---|---|
-| `error` | A human must look at this. Something is broken that we own. | DB unreachable, upstream 5xx, unhandled exception, data corruption |
-| `warn` | Degraded but handled. Worth watching in aggregate; nobody is paged. | Retry succeeded, cache miss fallback, deprecated endpoint used, upstream 4xx we recovered from |
-| `info` | The audit trail of what the system did. Readable by someone reconstructing a request. | Request completed, document number issued, payment verified, session refreshed |
-| `debug` | Developer-only detail. Off in prod. | Parsed payload shape, intermediate computation, retry attempt detail |
+| `error` | A human must look at this. Something we own is broken. | Database unreachable, upstream 5xx, unhandled exception, an unbalanced journal refused by a trigger |
+| `warn` | Degraded but handled. Watched in aggregate; nobody is paged. | Retry succeeded, a RabbitMQ message re-queued, a Vault read fell back to cache, a duplicate event ignored by idempotency |
+| `info` | The audit trail of what the system did. | Request completed, document number issued, journal posted, pay run approved |
+| `debug` | Developer-only detail. Off in production. | Parsed payload shape, intermediate computation |
 
-**A user's mistake is not an `error`.** A rejected login, a failed Zod
-validation, a 404 — those are `info` or `warn`. Logging them at `error` trains
-the team to ignore the error level, which is worse than not logging at all.
+**A user's mistake is not an `error`.** A rejected login, a failed validation, a 404, a 409: those are the request line at `info` or `warn`. Logging them at `error` trains everyone to ignore the error level.
 
-`debug` is `info` in prod by default (`LOG_LEVEL` env var overrides, so a
-noisy incident can be debugged without a redeploy).
+The minimum level is `info` in production and `debug` elsewhere; `LOG_LEVEL` overrides it, so an incident can be debugged without a redeploy.
 
 ---
 
 ## Message discipline
 
-`message` is a **static string**. Variable parts go in fields.
+`msg` is a **static string**. Variable parts go in fields.
 
+```ts
+✅ log.info("journal posted", { journal_id, line_count: 12, duration_ms: 41 })
+❌ log.info(`posted journal ${journalId} with 12 lines in 41ms`)
 ```
-✅ log.info({ merchant_id, duration_ms: 233 }, 'merchant list fetched')
-❌ log.info(`fetched 48 merchants for ${merchantId} in 233ms`)
-```
 
-Why this matters: the static form lets you count occurrences, alert on rate,
-and group failures. The interpolated form produces a unique string per request,
-which means every log line is its own group and aggregation is impossible.
+The static form can be counted, alerted on and grouped; the interpolated form makes every line its own group.
 
-Style: lowercase, no trailing punctuation, **past tense for outcomes**,
-5 words or fewer. `merchant list fetched`, not `Fetching merchant list...`.
+Style: lowercase, no trailing punctuation, past tense for outcomes, five words or fewer.
 
-### Log outcomes, not intentions
+**Log outcomes, not intentions.** One line per unit of work, after it finishes, with the result and the duration. A `started` line only for work that may never finish (a long job, a call that can hang).
 
-One line per unit of work, written *after* it finishes, carrying the result and
-the duration. A `starting X` / `finished X` pair doubles volume and forces the
-reader to correlate two lines to learn one fact.
-
-The exception is work that may never finish — a long job, or an operation that
-can hang. There, a `started` line is the only evidence it began.
-
-### Event naming
-
-When a log line represents something the business cares about, add
-`event` with a dotted `noun.verb` name: `slip.verify`, `document.issue`,
-`session.refresh`, `asset.quota_check`.
-
-This is the field to build dashboards and alerts on. `message` is for humans;
-`event` is for queries. Keep the vocabulary small and shared — a new event name
-is a small API and should be reused, not invented per call site.
+**Event names.** When a line is something the business cares about, add `event` with a dotted `noun.verb` name. Keep the vocabulary small and reuse names; a new event name is a small API.
 
 ---
 
 ## Errors
 
-Fixed shape, and **no stack traces**:
+Fixed shape, built by `errField(err)` (see the references), and **no stack traces in staging or production**:
 
 ```json
-"err": { "type": "Error", "message": "TLV parse failed: unexpected tag 62", "code": "EMVCO_TAG", "status": 422 }
+"err": { "type": "PostgresError", "message": "duplicate key value violates unique constraint", "code": "23505", "status": 409 }
 ```
 
-`type` and `message` required; `code` and `status` when available.
+`type` and `message` required; `code` and `status` when present.
 
-A `warn` or `error` line answers what, where, to whom and during what on its own: it carries the id of every entity involved (`<entity>_id`, strings), `actor_id` when a user is known, `event`, and `step` when the operation has more than one step. Reading the line must not require the code or the database.
+**Never pass an `Error` object as a field.** `JSON.stringify(new Error("x"))` is `{}`: the shared logger would write `"err": {}`. Always `{ err: errField(err) }`.
 
-An expected outcome (404, 409, 422, 401) is not logged by the service: the request line is its one record and carries `err`, `actor_id` and `path_id` (the `:id` of the route). A service logs unexpected failures only, once.
+A `warn` or `error` line answers what, where, to whom and during what on its own: the id of every entity involved (`<entity>_id`, strings), `actor_id`, the tenant ids, `event`, and `step` when the operation has more than one step.
 
-Stack traces are excluded on purpose: they are 10–40× the size of the rest of
-the line, they are mostly framework frames, and in practice they get skimmed
-rather than read. **Replace their diagnostic value with context at the call
-site** — this is more work per call but produces a far more useful line:
-
-```
-❌ log.error({ err }, 'verification failed')
-✅ log.error({ err, event: 'slip.verify', step: 'emvco_parse', tag: '62', attempt: 2 }, 'slip verification failed')
-```
-
-Stacks may be kept in `local`/`dev` where they are read interactively. Never
-in `staging`/`prod`.
-
-**Never double-log an error.** If a function logs and rethrows, the caller
-logs again, and one failure becomes four lines that look like four failures.
-Pick one layer — normally the request boundary — and let the error propagate
-untouched below it.
+An expected outcome (400, 401, 403, 404, 409, 422) is not logged by the code that raised it: the request line is its one record and carries `err`. Unexpected failures are logged once, at the request boundary (`onError`), and propagate untouched below it. **Never log and rethrow.**
 
 ---
 
 ## Request ID propagation
 
-One UUID per inbound request, generated at the outermost edge, threaded through
-every service it touches. This is what replaces distributed tracing, at roughly
-1% of the operational cost.
+One id per inbound request, threaded through every service it touches. **Header: `x-request-id`. Every service, no exceptions.**
 
-**Header name is `x-request-id`. Every service, no exceptions.**
+1. The outermost service (the Next.js server, or the backend for direct API calls) reuses an inbound `x-request-id` when it is a short token (`^[A-Za-z0-9._-]{1,128}$`), otherwise generates `crypto.randomUUID()`.
+2. It echoes the id on the response, so support can read it off a failed request.
+3. Every outbound call forwards it: service-to-service calls with `x-api-key`, the shared Drive and Notification clients, the CIAM proxy. Put it in the one HTTP helper, never at call sites.
+4. Events carry it too: publish with the `request_id` in the message headers, and a consumer binds it (as `request_id`) on its child logger for that message.
+5. Bind it to a **child logger** once per request (`log.child({ request_id })`); never pass it by hand to each call.
 
-```
-browser ──► Next middleware ──► RSC / route handler ──► Go API ──► MySQL
-              │ generate or reuse       │ child logger      │ same id in every line
-              └─ echo back in response ─┘
-```
-
-Rules:
-1. The **outermost** service generates it (`crypto.randomUUID()`), only if the
-   inbound request has no `x-request-id`. Reuse an existing one — that is how a
-   caller-supplied ID survives the whole chain.
-2. Echo it back on the response. Support can then read it off a failed request
-   and hand it to an engineer, who greps once.
-3. Every outbound call forwards it. A `fetch` wrapper that forgets this is the
-   most common way the chain breaks — put it in the shared HTTP client, never
-   at call sites.
-4. Bind it to a **child logger** once per request. Passing it manually into
-   every log call guarantees it gets forgotten somewhere.
-
-Language wiring: see `references/typescript.md` and `references/go.md`.
+Wiring: `references/elysia.md` (backends) and `references/nextjs.md` (Next.js server code).
 
 ---
 
 ## Redaction and PII
 
-Secrets are redacted **declaratively in the logger config**, never by
-remembering not to log them. A reviewer cannot audit "did we remember" —
-they can audit a list.
+The shared logger has **no redaction**. Safety comes from what you pass, so a reviewer checks every data object in the diff.
 
-Baseline paths (extend per service, never shrink):
-
-```
-*.password  *.access_token  *.id_token  *.refresh_token  *.client_secret
-*.authorization  headers.cookie  headers.authorization  *.session
-```
-
-Beyond secrets, Arnfar handles government and financial data:
-
-- **Never log** national ID numbers, full bank account numbers, full phone
-  numbers, or scanned document contents.
-- **Log a reference instead**: `merchant_id` not merchant name + address;
-  `account_last4` not the account number; `citizen_id_hash` (SHA-256, first 12
-  chars) if you must correlate without storing.
-- **Lao script is fine** and must not be escaped — a log with
-  `"department": "ກົມການເງິນ"` is correct; `\u0e81\u0ebb...` means the logger
-  is misconfigured. Verify UTF-8 passes through unescaped.
-- **Never log a whole request or response body.** Log its shape:
-  `body_size_bytes`, `field_count`, or the two or three fields that matter.
+- **Never pass** a request or response body, a headers object, a whole entity row, a session, a token, an API key, a Vault value, or a connection string. Pass the two or three fields that matter, or the shape (`body_size_bytes`, `field_count`).
+- **URLs with credentials** (`amqp://`, `postgres://`) go through `redactUrlCredentials` (`backend/src/lib/log-sanitizer.ts` in template-based repos) before they reach a log line or an error message.
+- Arnfar handles accounting, payroll, tax and identity data. **Never log** national id or passport numbers, full bank account numbers, salaries of a named person, full phone numbers, tax ids of individuals, or document contents. Log a reference instead: `employee_id` not the name, `account_last4` not the account number.
+- **Lao text is fine** and must not be escaped: `"department": "ກົມການເງິນ"` is correct; `ກ...` means something double-encoded it.
 
 ---
 
 ## Noise control
 
-Logs that nobody reads still cost storage and, worse, hide the ones that
-matter.
+- **Skip health checks and static assets**: `/health`, `/_next/static`, `/favicon.ico`.
+- **Never log inside a loop.** Aggregate and log once: `{ processed: 480, failed: 3 }`.
+- **`path` on the request line is the route pattern** (Elysia `route`: `/api/journals/:id`), never the resolved URL. An unmatched route logs `-`. A customer link whose path holds a secret code is never written, even as a pattern parameter value.
+- **Sample** a success path above about 50 requests per second; log every failure.
 
-- **Skip health checks and static assets entirely.** `/health`, `/_next/static`,
-  `/favicon.ico` at `debug` or not at all.
-- **Never log inside a loop.** Aggregate and log once after:
-  `{ processed: 480, failed: 3 }`, not 483 lines.
-- **Watch cardinality.** A field whose value is nearly unique per request
-  (`request_id` aside) makes the log store index-heavy. Free-text user input
-  should not become a queryable field. `path` on the request line is the route
-  pattern (`/api/v1/items/:id`), never the resolved URL; when no route matched (a 401 from
-  group auth, a 404 for an unknown path) it is the group pattern or `-`.
-- **Sample high-volume success paths** if a route exceeds roughly 50 req/s —
-  log every failure, a fraction of successes.
+---
+
+## Rust services
+
+Services on `tracing` + `tracing-subscriber` use the JSON formatter and mirror the names: `timestamp`, `level` (lowercase), `module` (the repo folder), `msg` (the message field renamed), `request_id`, `actor_id`, `err` with the same shape. The rules above apply unchanged.
 
 ---
 
 ## Verification checklist
 
-Before considering logging work done:
-
-- [ ] Emits JSON to stdout in prod; pretty-printed only in `local`/`dev`
-- [ ] All five mandatory fields present on every line
-- [ ] `request_id` on every in-request line, forwarded on every outbound call
-- [ ] `actor_id` on every line written after auth; entity ids and `step` on every `warn`/`error` line
-- [ ] `path` on the request line is the route pattern
-- [ ] `message` static, `snake_case` fields, IDs as strings
-- [ ] Redaction configured declaratively; grep the output for `token`, `cookie`, `password`
-- [ ] No stack traces outside `local`/`dev`
-- [ ] No `console.log` / `fmt.Println` left in the diff
-- [ ] One log line per unit of work; no double-logged errors
-- [ ] Lao text renders as Lao, not `\uXXXX`
+- [ ] Logs through the service's `log.ts` (`createLogger` from `@arnfar-platform/shared`, or the Next.js mirror); no new `console.log` / `console.error` in the diff
+- [ ] `module` and `env` bound once; `NODE_ENV=production` in deployed images, so lines are JSON
+- [ ] `request_id` on every in-request line, echoed on the response, forwarded on every outbound call and event
+- [ ] `actor_id` and tenant ids on every line written after authentication
+- [ ] `msg` static; fields `snake_case`; ids as strings; no reserved key in a data object
+- [ ] `err` built with `errField`, never a raw `Error`; no stack outside `local` / `dev`
+- [ ] Expected 4xx not logged by the code that raised it; unexpected errors logged once
+- [ ] No body, header, token, key, Vault value or credentialed URL in any data object; grep the output for `token`, `password`, `x-api-key`
+- [ ] `path` is the route pattern; health checks skipped
+- [ ] Lao text renders as Lao
 
 ---
 
 ## Deliberately out of scope
 
-**Distributed tracing (OpenTelemetry) and application metrics are not part of
-this contract, by decision, not by oversight.** Do not add `@vercel/otel`,
-`NodeSDK`, span creation, or a `MeterProvider` to a Next.js service on the
-grounds that "observability best practice" calls for it.
-
-The reasoning: the BFF layer is thin — it holds session, talks to the identity provider, and
-proxies to Go, where the actual logic lives. Traces from it mostly re-describe
-what `request_id` already tells us, while costing an OTel dependency chain that
-breaks on Next bundler upgrades and edge runtime, plus a collector and trace
-store to operate. Business metrics belong in the Go services, where they are
-cheap and meaningful.
-
-Revisit this when a concrete question appears that `request_id` cannot answer —
-typically "this is intermittently slow and I cannot tell which hop." At that
-point add tracing to the Go services first.
-
-If a user explicitly asks for tracing or metrics, help them — but say once that
-this contract deliberately omits it and why, so the decision is re-made rather
-than drifted into.
+Distributed tracing (OpenTelemetry) and application metrics are not part of this contract, by decision. Do not add an OTel SDK, spans or a meter provider on the grounds of "observability best practice": `request_id` across services answers most questions at a fraction of the cost. When a concrete question appears that `request_id` cannot answer (which hop is intermittently slow), say so and let the owner decide. If the owner asks for tracing, help, but say once that the contract omits it.
 
 ---
 
@@ -279,9 +167,5 @@ than drifted into.
 
 Read the one matching the code being written:
 
-- `references/typescript.md` — Pino setup, Next.js middleware, child loggers,
-  the shared `ky` client, `next.config` requirements
-- `references/go.md` — zerolog setup, Fiber middleware, context propagation,
-  MySQL query logging
-- `references/examples.md` — a full annotated request traced through both
-  services, dev and prod output side by side, plus common anti-patterns
+- `references/elysia.md`: `log.ts`, `errField`, the request plugin (request id, child logger, request line, `onError`), auth binding of `actor_id`, outbound calls, RabbitMQ consumers.
+- `references/nextjs.md`: the server-side mirror of the logger, `x-request-id` in `proxy.ts`, route handlers and server actions, forwarding to the backend, client code.

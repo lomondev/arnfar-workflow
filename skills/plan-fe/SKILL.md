@@ -5,6 +5,8 @@ description: Plan frontend work for a feature in the project's real stack (React
 
 # Plan: frontend
 
+**Arnfar platform mode.** If session start says `Arnfar platform mode`, read the skill `arnfar-platform` first: the lane decides whether this command runs (lane B: light form only; lane A: never), its section 2 replaces every `AGENTS.md` read below, and `docs/handoffs/<feature>/` means `<workspace>/plans/<YYYY-MM-DD>-<feature>/`.
+
 Do not write application code. The output is a plan file only. Never include backend tasks.
 
 **Light mode.** `/plan-fe light: <request>` is for a small single-scope change: at most 2 files, no new route or API call, no contract. In light mode write no plan file and run no `/review-standards plan`: show one task block (same fields) in the chat, still with `reuse:` and `tests:`, and wait for approval. If the request turns out to break any of those limits or fires the Grill (step 8a), say so and switch to the full flow.

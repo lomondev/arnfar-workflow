@@ -8,7 +8,17 @@ f="$root/skills/agent-workflow/SKILL.md"
 # The workflow runs only in a workspace profiled by /project-profile (an AGENTS.md with repos:).
 # Elsewhere the full rule (about 2.4K tokens) would never be used, so inject one line instead.
 ws="${CLAUDE_PROJECT_DIR:-$PWD}"
-if grep -qs '^repos:' "$ws/AGENTS.md" "$ws/CLAUDE.md"; then
+# Arnfar ERP platform: the workspace root (or a parent of a repo checkout) has docs/platform/sdlc.md,
+# or a standalone repo's AGENTS.md carries the generated SDLC section. The platform's lifecycle wins there.
+arnfar=""; d="$ws"
+while [ -n "$d" ] && [ "$d" != "/" ]; do
+  [ -f "$d/docs/platform/sdlc.md" ] && { arnfar="$d"; break; }
+  d="${d%/*}"
+done
+[ -z "$arnfar" ] && grep -qs '^## Agent workflow (SDLC)' "$ws/AGENTS.md" && arnfar="standalone repo"
+if [ -n "$arnfar" ]; then
+  ctx="Plugin root: $root. Arnfar platform mode (workspace: $arnfar). The platform SDLC (docs/platform/sdlc.md and the repo's own CLAUDE.md/AGENTS.md) wins over this plugin's flow. Before planning, delegating or reviewing, load the skill arnfar-workflow:arnfar-platform: it maps the lanes onto plan-* and review-standards, puts handoffs in <workspace>/plans/<date>-<feature>/, makes every review an independent Opus review on a candidate id, and lists which stack skills apply (no Go/Fiber, React+Vite/MUI or Flutter skills)."
+elif grep -qs '^repos:' "$ws/AGENTS.md" "$ws/CLAUDE.md"; then
   body="$(awk 'BEGIN{n=0} /^---$/ && n<2 {n++; next} n>=2' "$f")"
   # Section 0 defines the placeholder, so only the text after it gets the real path.
   head="${body%%$'\n'## 1.*}"; rest="${body#"$head"}"

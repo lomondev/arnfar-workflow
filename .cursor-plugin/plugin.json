@@ -2,7 +2,7 @@
   "name": "arnfar-workflow",
   "displayName": "Arnfar Workflow",
   "description": "Arnfar agent workflow: plan skills (fe, be, mobile, contract), review gates and the stack skills they read.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "skills": "./skills/",
   "hooks": "./hooks/hooks-cursor.json"
 }

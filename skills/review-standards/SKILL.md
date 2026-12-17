@@ -23,6 +23,10 @@ A review must be a bounded check, not an exploration. Put these in the reviewer'
 5. **Parallel when independent.** Backend and frontend reviews of one plan, or per-task reviews of different repos, launch in the same step.
 6. **Model.** Use `models.review` from `AGENTS.md`; missing or `inherit` means pass no `model`. A cheaper, faster model is fine for these bounded checks, but only when the user names it there.
 
+## Arnfar platform mode
+
+When `arnfar-platform` applies (see its section 1), its section 6 overrides this file for `code` mode: the reviewer runs on `model: "opus"` with effort `high` (no `models.review`, never a smaller model; Opus unavailable means `BLOCKED`), the brief names the candidate id and never includes the writer's summary or `Standards check`, the report ends with one verdict line (`APPROVE`, `CHANGES-REQUIRED` or `BLOCKED`), and a fix is re-checked by a delta review from the same reviewer, not by the orchestrator. `profile` mode does not run there. `plan` and `handoff` modes read the handoff folder `<workspace>/plans/<YYYY-MM-DD>-<feature>/`.
+
 ## Modes
 
 Read only the file of the mode you run (resolve skills with `bash <plugin-root>/tools/resolve-skill.sh`), nothing else from this folder:

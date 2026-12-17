@@ -5,6 +5,8 @@ description: Plan Flutter app work for a feature in a project built on the Flutt
 
 # Plan: mobile (Flutter)
 
+**Arnfar platform mode.** If session start says `Arnfar platform mode`, read the skill `arnfar-platform` first: the lane decides whether this command runs (lane B: light form only; lane A: never), its section 2 replaces every `AGENTS.md` read below, and `docs/handoffs/<feature>/` means `<workspace>/plans/<YYYY-MM-DD>-<feature>/`.
+
 Do not write application code. The output is a plan file only. Never include backend or web tasks. `/plan-fe` is for React/Next repos; this command is for a repo with `pubspec.yaml`. `docs/handoffs/` always means `<folder of AGENTS.md>/docs/handoffs/`, even when the app repo is a subfolder.
 
 **Light mode.** `/plan-mobile light: <request>` is for a small change: at most 2 files, no new screen, no new API call, no contract. Write no plan file; show one task block (same fields) in chat and wait for approval. If the request breaks a limit, fires the Grill (step 4b), or `flutter_bloc` is absent from `pubspec.yaml` (the bootstrap task must come first), say so and switch to the full flow.

@@ -5,6 +5,8 @@ description: Plan the API contract (and, if the feature has UI, the design spec)
 
 # Plan: contract (and design)
 
+**Arnfar platform mode.** If session start says `Arnfar platform mode`, read the skill `arnfar-platform` first: the lane decides whether this command runs (lane B: light form only; lane A: never), its section 2 replaces every `AGENTS.md` read below, and `docs/handoffs/<feature>/` means `<workspace>/plans/<YYYY-MM-DD>-<feature>/`.
+
 Do not write application code. The output is a plan file only.
 
 **Models.** Read `models:` in `AGENTS.md` (`{ coding, brief, review }`). A key that is missing or `inherit` means: pass no `model` when launching, so the sub-agent inherits this chat's model. Otherwise pass the named model.

@@ -5,6 +5,8 @@ description: Plan only the screen and state spec (01-design.md) for a feature, f
 
 # Plan: design
 
+**Arnfar platform mode.** If session start says `Arnfar platform mode`, read the skill `arnfar-platform` first: the lane decides whether this command runs (lane B: light form only; lane A: never), its section 2 replaces every `AGENTS.md` read below, and `docs/handoffs/<feature>/` means `<workspace>/plans/<YYYY-MM-DD>-<feature>/`.
+
 Do not write application code. The output is a plan file only. Solo projects may keep using `/plan-contract`, which still plans design and contract together.
 
 Do steps 1 to 3b (including 3a2 to 3a4), 4 and 6 of `/plan-contract` (read `<plugin-root>/skills/plan-contract/SKILL.md`): `AGENTS.md`, `<feature>`, `00-brief.md` with Domain, Motion, Effects and `Project type`, prototype gate, `Resolved stack`. Skip 3c (the Grill is about business rules: it belongs to `/plan-contract`). `ui` must be `yes`; if it is `no`, stop and say the feature has no UI.

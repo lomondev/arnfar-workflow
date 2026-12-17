@@ -10,6 +10,9 @@ Skills are not loaded by guessing. Plans name them; agents read them by path.
 ## 0. Plugin root
 `<plugin-root>` in this plugin's skill text is the folder that holds `skills/`, `tools/` and `agent-refs/`. Session start prints it as `Plugin root: <path>`; if that line is missing, it is two folders above any `SKILL.md` of this plugin. Sub-agents do not see this text, so replace `<plugin-root>` with the real path in every brief you write for one. Host tool names for the actions in these skills (invoke a skill, dispatch a sub-agent, read a file, run a command) are in `references/<host>-tools.md` next to this file.
 
+## 0a. Arnfar platform mode
+In the Arnfar ERP workspace (a parent folder has `docs/platform/sdlc.md`, or the repo's `AGENTS.md` has `## Agent workflow (SDLC)`; session start says `Arnfar platform mode`), read the skill `arnfar-platform` before anything below. The platform's SDLC and the repo's own instructions win over every rule in this file: the lane decides whether a plan command runs at all, handoffs go to `<workspace>/plans/<YYYY-MM-DD>-<feature>/` instead of `docs/handoffs/<feature>/`, the profile comes from the repo (not a workspace `AGENTS.md` with `repos:`), models follow `sdlc.md` §2, and every code review is the independent Opus review on a candidate id.
+
 ## 1. Classify every feature request
 - One scope (frontend only, or backend only): run `/plan-fe` or `/plan-be`. Show the plan path and stop. Do not write application code in that turn.
 - Several scopes: `/plan-contract` first, then `/plan-be` and `/plan-fe` as separate plans. Never one plan for both, and one `/plan-fe` per frontend role. Each of those plans stops the same way.
