@@ -3,7 +3,7 @@
 A planning and review workflow for coding agents, with the stack skills it relies on.
 You describe a feature; the workflow writes a checked plan, waits for your approval, and only then runs the work, one sub-agent per task, with review gates along the way.
 
-Supported stacks: Bun + Elysia + Drizzle + PostgreSQL backends on the Arnfar platform (CIAM, Organization, Subscription, RabbitMQ), Next.js frontends; React + Vite (MUI or shadcn/ui) and Flutter skills remain for older projects.
+Supported stacks: Bun + Elysia + Drizzle + PostgreSQL backends on the Arnfar platform (CIAM, Organization, Subscription, RabbitMQ), Next.js frontends (Untitled UI on react-aria, next-intl, TanStack Query), and Expo apps for web, iOS and Android.
 
 | Host | Status |
 |---|---|
@@ -19,7 +19,7 @@ Test results and the facts each host setup rests on are in [`docs/hosts.md`](doc
 |---|---|
 | Plan skills | `plan-fe`, `plan-be`, `plan-mobile`, `plan-contract`, `project-profile`, `project-scaffold`, `plan-design`, `team-status`, `review-standards` (they were slash commands; as skills the same files work on every host) |
 | Workflow rule | `agent-workflow`: routes requests to the plan skills, defines review gates and skill lookup. A SessionStart hook injects it into every session whose workspace has an `AGENTS.md` with `repos:` (one notice line elsewhere) |
-| Stack skills | `backend-*`, `frontend-*`, `flutter-*`, `react-standard`, `nextjs-*`, `tanstack-*`, `zod-schema`, `zustand-store`, `github-flow`, `ponytail`, `ponytail-review` and others (64 skills in total) |
+| Stack skills | `backend-*`, `frontend-*`, `nextjs-standard`, `tanstack-query`, `expo-app`, `zod-schema`, `zustand-store`, `structured-logging`, `github-flow`, `ponytail`, `ponytail-review` and others (36 skills in total) |
 | Sub-agents | `designer`, `contract`, `backend`, `frontend`, `mobile`. Bundled for Claude Code; for Codex and Cursor they are installed once with `tools/install-agents.sh` (see Install). Without them plans run with `Execution: inline` |
 | Tools | `tools/resolve-skill.sh` (finds a skill, nearest copy first), `tools/check-plugin.sh` (static checks), `tools/build-hosts.sh` (generates per-host agent files), `tools/install-agents.sh` (opt-in install of agents for Codex and Cursor), `tools/handoff-status.sh` (status of handoff files for `/team-status`) |
 
@@ -67,7 +67,7 @@ Work in the project you are building (the workspace), not in this repository.
 
 **Arnfar ERP platform.** In `~/arnfar-erp-platform` or any repo checked out under it (detected by `docs/platform/sdlc.md` in a parent folder, or by the generated `## Agent workflow (SDLC)` section of a repo's `AGENTS.md`), session start switches to Arnfar platform mode and the skill `arnfar-platform` applies. The platform's lifecycle wins: pick lane A, B or C first; `/project-profile` and `/project-scaffold` do not run; plan commands write to `plans/<YYYY-MM-DD>-<feature>/` at the workspace root; every code review is an independent Opus review on a candidate id with an `APPROVE`, `CHANGES-REQUIRED` or `BLOCKED` verdict. The steps below describe the plugin's own flow for other projects.
 
-**1. Once per workspace, run `/project-profile`.** It scans the repos (Elysia backend, React or Next frontend, Flutter app), proposes an `AGENTS.md` (repo roles, `verify:` commands, conventions, `Domain:`, `Sector:`), checks it, and writes the file only after you confirm.
+**1. Once per workspace, run `/project-profile`.** It scans the repos (Elysia backend, Next.js frontend, Expo app), proposes an `AGENTS.md` (repo roles, `verify:` commands, conventions, `Domain:`, `Sector:`), checks it, and writes the file only after you confirm.
 
 **1b. Only for a new app, run `/project-scaffold`.** It starts the repo from `arnfar-dev-template` (Bun + Elysia + Drizzle backend, Next.js frontend, CIAM login): it asks for the repo name, ports, service code, database name and menus, writes a checklist, and after your approval copies the template, renames it and runs its checks. Creating the database, the GitHub repo and the CIAM and Organization registrations stays with you.
 
@@ -77,7 +77,7 @@ Work in the project you are building (the workspace), not in this repository.
 |---|---|---|
 | Frontend only | `/plan-fe` | `docs/handoffs/<feature>/plan-fe.md` |
 | Backend only | `/plan-be` | `docs/handoffs/<feature>/plan-be.md` |
-| Flutter app only | `/plan-mobile` | `docs/handoffs/<feature>/plan-mobile.md` |
+| Expo app only | `/plan-mobile` | `docs/handoffs/<feature>/plan-mobile.md` |
 | Design only (own step, or a Figma frame) | `/plan-design` | `plan-design.md`, then `01-design.md` |
 | Several scopes | `/plan-contract` first, then `/plan-be` and `/plan-fe` (one `/plan-fe` per frontend role) | `00-brief.md`, `01-design.md`, `02-contract.md`, then one plan each |
 | Small single-scope change (at most 2 files, no contract) | `/plan-be light: <request>` or `/plan-fe light: <request>` | one task block in chat, no file |

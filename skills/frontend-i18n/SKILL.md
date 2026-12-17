@@ -1,157 +1,78 @@
 ---
 name: frontend-i18n
 description: >-
-  Translation and i18n rules for this project's frontends: react-i18next on React + Vite, next-intl on Next.js App Router. Use it whenever writing any user-visible string, a form with validation messages, API or business error text, adding or renaming translation keys, or a sentence that holds a link, bold text or a number. Also when the user says "translate this", "don't hardcode this string", "why is my key showing instead of the text", or mentions Trans, t.rich, useTranslations, getTranslations, locale switching or plurals. Read it before typing an English string into a component: retrofitting translations means touching every file again.
+  Translation rules for Arnfar frontends: next-intl 4 on the Next.js apps (locale always in the URL, src/i18n/{config,routing,request,navigation}.ts, messages/<locale>.json plus per-namespace folders merged in request.ts, useTranslations in client components), i18next + react-i18next on the Expo app, camelCase nested keys, every key in every locale file, parity tests, plurals and interpolation, translated toasts from backend error codes, multilingual data names ({ lo, en, th, zh, vi, ja, ko } via pickLocaleName), Lao text and fonts, and dates and money through the display settings instead of the locale. Use it whenever you write a user-visible string, a toast, an error message, a label, a new locale or namespace, or show a name stored in several languages, even when the user only says "add this text" or "translate this screen".
 ---
 
-# Translation & i18n
+# i18n (Arnfar)
 
-Every user-visible string — labels, placeholders, buttons, validation messages, snackbars, table headers, dialog copy, error text — goes through a translation function. Hardcoding English (or Lao) into a component is the one thing that reliably makes this codebase untranslatable later, because the strings scatter across hundreds of files and nobody finds them all.
+User-visible text is never a literal in code: labels, buttons, placeholders, `aria-label`s, toasts, empty and error states, document titles.
 
-This skill owns the **rules**, which are the same everywhere. The **library** differs by framework, so it dispatches to a reference file for the actual API.
+## 1. Setup (Next.js, next-intl)
 
----
-
-## Which library does this project use?
-
-Run **`frontend-standard`** detection if you don't already know the framework, then read the matching reference:
-
-| Framework | Library | Read |
-|---|---|---|
-| React + Vite | `react-i18next` | **`references/react-i18next.md`** |
-| Next.js (App Router) | `next-intl` | **`references/next-intl.md`** |
-
-Quick confirmation from `package.json`: `react-i18next` ⇒ the Vite path; `next-intl` ⇒ the Next.js path. They are not interchangeable and a project uses one, not both.
-
-> Don't guess the API from memory — the two libraries look similar and differ in exactly the places that break silently: interpolation syntax, plural syntax, and how you get a translator inside async server code.
-
----
-
-## Core Invariants (always enforced)
-
-- **No literal user-visible strings in components, schemas, or constants.** If a human reads it, it goes through `t()`. Framework defaults count: the router's not-found and error components render their own English text, so the app gives them translated components.
-- **Every key exists in `en` and `lo`.** A key added to one file only will render as the raw key path in the other language — which looks like a bug to users and is invisible in code review. Add both in the same change.
-- **Option lists store keys, not labels.** Translate at render time, so the same constant works in every language.
-- **Never build a sentence by concatenating translated fragments.** Word order differs between languages; `t('you have') + count + t('messages')` is unfixable in Lao. Use the interpolation and rich-text tools in the reference file instead.
-- **Key names describe meaning, not appearance.** `common.save`, not `common.blueButtonTopRight`.
-
----
-
-## Key architecture (identical in both libraries)
-
-The namespace layout carries over unchanged between frameworks — only the file layout and lookup syntax differ:
-
-| Group | Purpose | Example key |
-|---|---|---|
-| `common.*` | Shared UI labels and actions | `common.save`, `common.cancel`, `common.saving` |
-| `fields.*` | Field names, reused across features and error messages | `fields.email`, `fields.phoneNumber` |
-| `validation.*` | Generic client-side validation messages | `validation.required`, `validation.maxLength` |
-| `<feature>.*` | Everything specific to one feature | `ministries.createSuccess`, `ministries.title` |
-| `<feature>.validation.*` | Validation messages only that feature uses | `ministries.validation.codeFormat` |
-| `errors.*` | API/business errors by category | `errors.http.404`, `errors.unauthenticated.expired` |
-| `apiValidation.*` | Server-side field validation, matched by message pattern | `apiValidation.required` |
-
-Use **camelCase** for key segments (`createSuccess`, never `create_success`). Nest under the feature name so a feature's keys can be found, reviewed, and deleted as a unit.
-
-### Shared `validation.*` keys
-
-These exist for every project and cover most form rules. Reach for an existing one before inventing a key:
-
-| Key | Parameters | Use for |
-|---|---|---|
-| `validation.required` | — | Field is empty / required |
-| `validation.minLength` | `min` | Minimum character count |
-| `validation.maxLength` | `max` | Maximum character count |
-| `validation.email` | — | Email format |
-| `validation.number` | — | Must be a number |
-| `validation.positive` | — | Must be positive |
-| `validation.min` | `min` | Numeric minimum |
-| `validation.max` | `max` | Numeric maximum |
-| `validation.passwordMismatch` | — | Password confirmation |
-
-Need something not on this list? If it's generic, add it under `validation.*` in both locale files. If only one feature uses it, put it under `<feature>.validation.*` so it doesn't accumulate in the shared namespace.
-
-> The **parameter names** are the same in both libraries (`t('validation.maxLength', { max: 255 })`), even though the message-file syntax differs (`{{max}}` in i18next, `{max}` in next-intl). That's why the Zod factory pattern below ports across frameworks unchanged.
-
----
-
-## Validation messages: the schema factory pattern
-
-A Zod schema that produces user-visible messages can't be a module-level constant, because it would capture whatever language was loaded at import time. Make it a **factory that takes the translator** and call it where the language is known:
-
-```ts
-export const getFeatureSchema = (t: Translator) =>
-  z.object({
-    name: z.string().min(1, t('validation.required')).max(255, t('validation.maxLength', { max: 255 })),
-    email: z.email(t('validation.email')),
-  })
-
-export type FeatureFormData = z.infer<ReturnType<typeof getFeatureSchema>>
-```
-
-The call shape is identical in both frameworks; only where the translator comes from changes:
-
-| | Getting the translator | Notes |
-|---|---|---|
-| React + Vite | `const { t } = useTranslation()` in the component | One source: the client |
-| Next.js | `useTranslations()` in a component, `await getTranslations()` in server code | A form validates on the client; the Server Action re-validates on the server and needs its own translator |
-
-On Next.js this matters more than it looks: the schema runs **twice** — once in the form for UX, once in the Server Action as the real security boundary. Both need messages, and the server one can't use a hook. See `references/next-intl.md` → "Server Actions and Zod", and `nextjs-server-actions` for how the action itself is wired.
-
----
-
-## Sentences containing components
-
-The most common reason people give up and hardcode a string is a sentence with something *inside* it:
-
-> Read our **terms of service** before continuing.
-
-Concatenating three pieces breaks in any language whose word order differs, and splitting it into three keys makes translators guess the context. Both libraries solve this by letting the **message own the whole sentence** with placeholder tags that map to components:
-
-```json
-{ "terms": "Read our <link>terms of service</link> before continuing." }
-```
-
-| | API | Read |
-|---|---|---|
-| react-i18next | `<Trans i18nKey="terms" components={{ link: <Link to="/terms" /> }} />` | `references/react-i18next.md` → Trans |
-| next-intl | `t.rich('terms', { link: (chunks) => <Link href="/terms">{chunks}</Link> })` | `references/next-intl.md` → Rich text |
-
-Same idea, different spelling. The rule to carry: **one key per sentence, tags for the parts that need components.**
-
----
-
-## Errors
-
-Errors reach the user from two places and are translated differently:
-
-- **API/business errors** — the backend returns a status code and message. Translate by code, never by displaying the raw backend string. On Vite this is `useAPIErrorTranslator()` (see `react-standard` → `references/api-error-translator.md`); on Next.js the Server Action normalizes the error first (see `nextjs-server-actions`). Both end at `errors.*` keys.
-- **Module-specific operation errors** — a flat map under `common.errors.<CODE>` looked up by code with a fallback:
-
-```ts
-showError(t(`common.errors.${error.code}`, { defaultValue: error.message }))
-```
-
-When the backend adds a code, register it in both locale files at the same time.
-
----
-
-## Adding a key — checklist
-
-1. Pick the smallest namespace that fits (`common.*` / `fields.*` / `<feature>.*`), camelCase.
-2. Add it to the **English** message file.
-3. Add it to the **Lao** message file — same change, not "later".
-4. Use it through the framework's translator; never inline the string as a fallback "just for now".
-5. If it's a validation message, wire it through the schema factory rather than the component.
-6. If it's an API error code, register it in the error translator too.
-
----
-
-## Reference files
-
-| File | Read it when |
+| File | Role |
 |---|---|
-| `references/react-i18next.md` | The project is React + Vite: `useTranslation`, the `<Trans>` component in depth, interpolation and plural syntax, config, language switching |
-| `references/next-intl.md` | The project is Next.js: App Router setup, Server vs Client Components, `getTranslations` in Server Actions and metadata, ICU syntax, `t.rich`, TypeScript-typed keys, locale switching |
+| `src/i18n/config.ts` | `locales` (template: `en`, `th`, `lo`; `acc-arnfar-center` adds `vi`, `zh`, `ja`, `ko`) and `defaultLocale` |
+| `src/i18n/routing.ts` | `defineRouting({ locales, defaultLocale, localePrefix: "always" })` |
+| `src/i18n/request.ts` | loads `messages/<locale>.json` and merges namespace folders (`messages/billing/<locale>.json` → `billing`) |
+| `src/i18n/navigation.ts` | locale-aware `Link`, `useRouter`, `redirect`, `usePathname` |
+| `src/proxy.ts` (`middleware.ts` on Next 15) | next-intl middleware |
 
-Related skills: **`frontend-standard`** (which framework), **`tanstack-form`** (where the schema factory is consumed), **`nextjs-server-actions`** (server-side validation messages), **`react-standard`** / **`nextjs-standard`** (where i18n is bootstrapped).
+Expo (`inventory-service`): `src/i18n/index.ts` initializes i18next with `locales/<locale>.json` (12 locales, `zh-CN`/`zh-TW` with a region), persisted through the app's storage; components use `useTranslation()` and `t("ns.key")`.
+
+## 2. Keys
+
+- camelCase, nested by feature then screen part: `expenseClaims.list.title`, `expenseClaims.form.amountLabel`, `expenseClaims.toasts.saved`, `expenseClaims.errors.notEditable`. Shared words under `common` (`common.cancel`, `common.save`).
+- A big feature gets its own namespace folder (`messages/<feature>/<locale>.json`) merged in `request.ts`, as `acc-arnfar-center` does; follow the repo.
+- **Add every key to every locale file in the same change.** A Lao or Thai value you cannot translate well is still written (best effort) and listed under `Open questions` for a native speaker; never leave a key missing (next-intl throws in dev and shows the key in production).
+- Never build keys from runtime strings except from a closed union (`t(\`status.${status}\`)` where `status` is a typed literal union and every member has a key).
+- Remove keys you stop using.
+
+## 3. Use
+
+```tsx
+"use client";
+
+import { useTranslations } from "next-intl";
+
+export function ExpenseClaimEmpty({ onCreate }: { onCreate: () => void }) {
+  const t = useTranslations("expenseClaims.list");
+  return (
+    <EmptyState
+      title={t("emptyTitle")}
+      description={t("emptyDescription")}
+      action={<Button size="xs" onPress={onCreate}>{t("create")}</Button>}
+    />
+  );
+}
+```
+
+- Interpolation and plurals in ICU: `"selected": "{count, plural, =0 {None selected} one {# claim selected} other {# claims selected}}"`, `t("selected", { count })`.
+- Rich text with `t.rich("terms", { link: (chunks) => <Link href="/terms">{chunks}</Link> })`, never by concatenating translated pieces.
+- Server components (rare on Arnfar): `getTranslations` from `next-intl/server`.
+
+## 4. Messages from the backend
+
+The backend returns `{ error: { code, message } }`; its `message` is English for logs and developers. The UI maps `code` to a key (`tanstack-query` §4) and shows the translated text. Never show `err.message` to the user.
+
+## 5. Data in several languages
+
+Names stored per language (`{ lo, en, th, zh, vi, ja, ko }`, accounts, products, branches) are shown with the repo's helper (`pickLocaleName(name, locale)` in `shared/utils/localize-name.ts`): the UI language, then Lao, then English. Forms that edit such a name show a field per required language (Lao and English at least, as the contract says). Never show only `name.en` or the raw object.
+
+## 6. Lao and formats
+
+- Lao needs the Lao font (`Phetsarath OT`/`Phetsarath`, or Noto Sans Lao on Expo); the font follows the user's display settings in the template. Never set a font on a component.
+- Lao text is longer than English in many labels and has no spaces between words: let labels wrap, avoid fixed widths and `truncate` on primary labels; check the screen in `lo` at phone width.
+- Dates, numbers and money do **not** follow the locale: they follow the user's display settings through `useFormat()` (default `DD/MM/YYYY`, LAK without decimals). The locale only picks words.
+
+## 7. Tests
+
+Where the repo has them (`acc-arnfar-center`: `messages-parity.test.ts`, `message-keys.test.ts`, `feature-namespaces.test.ts`), they must pass; a new namespace folder is added to the namespace list they check. Expo: `scripts/check-i18n-coverage.ts`.
+
+## 8. Checklist
+
+- [ ] No literal user-visible string (including `aria-label` and toasts)
+- [ ] Every new key in every locale file; parity tests pass
+- [ ] Backend errors shown by `code`, not `message`
+- [ ] Multilingual names through `pickLocaleName`
+- [ ] Screen checked in Lao

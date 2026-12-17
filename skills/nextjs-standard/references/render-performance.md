@@ -1,7 +1,7 @@
 # Rendering Large Collections
 
-> This file is duplicated at `react-standard/references/render-performance.md`.
-> A project loads one or the other, never both — but a fix here must be applied there too.
+> Used by `nextjs-standard` (web) and `expo-app` (React Native: FlatList instead of windowing a DOM grid).
+
 
 **Contents**
 - Overview: when a list is large

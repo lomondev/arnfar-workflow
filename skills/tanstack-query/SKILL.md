@@ -1,284 +1,174 @@
 ---
 name: tanstack-query
-description: "How to use TanStack Query v5 for data fetching, and (on React+Vite/react-standard projects) mutations and cache management. Use this whenever creating hooks for API calls — list queries, single-item queries, create/update/delete mutations, or cache invalidation — or when the user asks to 'fetch this data', 'show a loading/spinner state while it loads', 'cache this so it doesn't refetch every time', 'refresh the list after saving', or 'call the API', even without naming TanStack Query. Covers useQuery, useMutation, query key factories, staleTime defaults, and the service layer pattern. On Next.js App Router (nextjs-standard) projects, reads still use this skill's useQuery patterns, but writes/mutations go through Server Actions instead — see nextjs-server-actions, not useMutation here."
+description: >-
+  How Arnfar web and Expo frontends read and write backend data with TanStack Query v5 over the repo's apiClient: the per-feature API module (features/<x>/api/<x>.api.ts), hooks in features/<x>/hooks, the queryKeys factory in core/query/queryKeys.ts with an all() family key, tenant headers from useOrgHeaders with enabled: !!headers and the branch in the key, lists with keepPreviousData, mutations that invalidate the family and toast a translated message from the backend error code, ApiError and the 401 refresh, 402 plan limits, and the persisted cache that must be cleared on identity change. Use it whenever you write or review a hook that calls the backend, a query key, a mutation, cache invalidation or optimistic update, even when the user only says "load this list", "save this form" or "the data doesn't refresh".
 ---
 
-# Data Fetching with TanStack Query
+# Data with TanStack Query (Arnfar)
 
-> **On Next.js, the mutation sections below don't apply.** Writes go through Server Actions (`next-safe-action` + Zod) — read **`nextjs-server-actions`**. The query sections still apply when `@tanstack/react-query` is installed. Run `frontend-standard` detection if unsure which framework this project uses.
+Read `frontend-standard` first. Match the repo's existing hooks (`acc-arnfar-center`: `features/sales/hooks/use-sales-quotations.ts` is the reference).
 
-## Core Invariants (always enforced — never violate)
+## 1. API module
 
-- Always define query keys as a factory object in the feature's constants file — never inline ad-hoc array keys.
-- **Never copy query data into a client store** (`useEffect(() => setX(data))`). Server data stays in the query cache; a store (see `zustand-store`) holds only the user's choices, and those can feed a `queryKey`.
-- **Never default a list to a fresh `[]` inline** (`data?.items || []`). Hoist one module-level `const EMPTY` and return that — see [Empty defaults](#empty-defaults).
-
-## Query Keys
-
-Always define query keys as a factory object in the feature's constants file. This makes invalidation precise.
+One plain object per resource over `apiClient`, typed with the backend's DTOs (`backend-request-response`):
 
 ```ts
-// constants/your-feature.constants.ts
-import type { YourFeatureFilterParams } from '../types'
+import { apiClient } from "@/core/http/apiClient";
+import { API_PREFIX } from "@/core/config";
 
-export const YOUR_FEATURE_QUERY_KEYS = {
-  all: ['your-features'] as const,
-  lists: () => [...YOUR_FEATURE_QUERY_KEYS.all, 'list'] as const,
-  list: (params: YourFeatureFilterParams) => [...YOUR_FEATURE_QUERY_KEYS.lists(), params] as const,
-  details: () => [...YOUR_FEATURE_QUERY_KEYS.all, 'detail'] as const,
-  detail: (id: number) => [...YOUR_FEATURE_QUERY_KEYS.details(), id] as const,
+const BASE = `${API_PREFIX}/expense-claims`;
+
+export type ExpenseClaimStatus = "draft" | "submitted" | "approved" | "rejected";
+
+export type ExpenseClaim = {
+  id: string;
+  claimNo: string;
+  employeeName: string;
+  amountLak: number;
+  status: ExpenseClaimStatus;
+  claimDate: string;
+  rowVersion: number;
+};
+
+export type ExpenseClaimPage = { items: ExpenseClaim[]; total: number };
+
+export type ExpenseClaimListParams = {
+  status?: ExpenseClaimStatus;
+  search?: string;
+  limit: number;
+  offset: number;
+};
+
+export type SaveExpenseClaimInput = {
+  employeeId: string;
+  amountLak: number;
+  claimDate: string;
+  description?: string;
+};
+
+type OrgHeaders = Record<string, string>;
+
+function listQuery(p: ExpenseClaimListParams): string {
+  const q = new URLSearchParams({ limit: String(p.limit), offset: String(p.offset) });
+  if (p.status) q.set("status", p.status);
+  if (p.search) q.set("search", p.search);
+  return q.toString();
 }
+
+export const expenseClaimsApi = {
+  list: (headers: OrgHeaders, p: ExpenseClaimListParams) =>
+    apiClient.get<ExpenseClaimPage>(`${BASE}?${listQuery(p)}`, headers),
+  detail: (headers: OrgHeaders, id: string) =>
+    apiClient.get<ExpenseClaim>(`${BASE}/${id}`, headers),
+  create: (headers: OrgHeaders, input: SaveExpenseClaimInput) =>
+    apiClient.post<ExpenseClaim>(BASE, input, headers),
+  update: (headers: OrgHeaders, id: string, input: SaveExpenseClaimInput & { rowVersion: number }) =>
+    apiClient.put<ExpenseClaim>(`${BASE}/${id}`, input, headers),
+  submit: (headers: OrgHeaders, id: string) =>
+    apiClient.post<ExpenseClaim>(`${BASE}/${id}/submit`, {}, headers),
+};
 ```
 
-## List Query
+- Check the exact `apiClient` method signatures in the repo (`core/http/apiClient.ts`) before copying: argument order differs between repos.
+- Money from the backend: LAK as a whole-number `number` (or a string for `bigint` columns, converted where shown); other currencies as decimal strings. Never compute money with floats beyond display.
+- The repo's paged helper (`shared/api/paged-list.ts` in `acc-arnfar-center`) when it exists, instead of a hand-written query string.
+
+## 2. Query keys
+
+Add a family to `core/query/queryKeys.ts`:
 
 ```ts
-// hooks/useYourFeatures.ts
-import { useQuery } from '@tanstack/react-query'
-import { YOUR_FEATURE_QUERY_KEYS } from '../constants'
-import { yourFeatureService } from '../services'
-import type { YourFeatureFilterParams, YourFeature } from '../types'
-import type { APIError } from '@/shared/types/api.types'
-
-/** One shared reference for the not-loaded-yet case. See "Empty defaults" below. */
-const EMPTY: YourFeature[] = []
-
-export function useYourFeatures(params?: YourFeatureFilterParams) {
-  const { data, isLoading, error, isError } = useQuery({
-    queryKey: YOUR_FEATURE_QUERY_KEYS.list(params || {}),
-    queryFn: ({ signal }) => yourFeatureService.getAll(params, signal),
-  })
-
-  return {
-    yourFeatures: data?.yourFeatures ?? EMPTY,  // field names depend on API response shape
-    totalCount: data?.totalCount || 0,
-    page: data?.page || 1,
-    pageSize: data?.pageSize || 20,
-    isLoading,
-    error: error as APIError | null,
-    isError,
-  }
-}
-```
-
-<a id="empty-defaults"></a>
-## Empty Defaults
-
-`data` is `undefined` until the first response lands, and on every subsequent render while a
-refetch is in flight for a new key. Writing the fallback inline mints a **new array on every
-render**:
-
-```ts
-// ❌ a fresh [] each render — every downstream useMemo/memo sees a changed input
-return { yourFeatures: data?.yourFeatures || [] }
-```
-
-Nothing downstream can memoize against that: `useMemo([items])` recomputes forever, a `memo`
-row component re-renders, and a `WeakMap` keyed on the array never hits. Hoist one reference
-per module and return it:
-
-```ts
-const EMPTY: YourFeature[] = []
-
-return { yourFeatures: data?.yourFeatures ?? EMPTY }
-```
-
-Keep it `T[]`, not `readonly T[]` — `DataTable`/`MaterialReactTable` declare `data: TData[]`,
-and a `readonly` array will not assign to it.
-
-The same applies to object defaults — `data?.pagination || { total: 0, page: 1 }` is a new
-object each render. Hoist a `const EMPTY_PAGINATION` too.
-
-Once the hook returns a stable empty, **consumers must not re-add a default**. Passing
-`items || []` at the call site puts the fresh array right back.
-
-> Full reasoning, plus the derived-data caching this enables:
-> `react-standard/references/render-performance.md` §3 (Next.js: `nextjs-standard/…`).
-
----
-
-## Single Item Query
-
-```ts
-// hooks/useYourFeature.ts
-import { useQuery } from '@tanstack/react-query'
-import { YOUR_FEATURE_QUERY_KEYS } from '../constants'
-import { yourFeatureService } from '../services'
-import type { APIError } from '@/shared/types/api.types'
-
-export function useYourFeature(id: number) {
-  const { data, isLoading, error, isError } = useQuery({
-    queryKey: YOUR_FEATURE_QUERY_KEYS.detail(id),
-    queryFn: ({ signal }) => yourFeatureService.getById(id, signal),
-    enabled: !!id,
-  })
-
-  return {
-    yourFeature: data || null,  // field name depends on API response shape
-    isLoading,
-    error: error as APIError | null,
-    isError,
-  }
-}
-```
-
-## Create Mutation
-
-```ts
-// hooks/useCreateYourFeature.ts
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { YOUR_FEATURE_QUERY_KEYS } from '../constants'
-import { yourFeatureService } from '../services'
-import type { YourFeatureCreateRequest } from '../types'
-
-export function useCreateYourFeature() {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: (data: YourFeatureCreateRequest) => yourFeatureService.create(data),
-    onSuccess: () => {
-      // Invalidate the list so it refetches
-      queryClient.invalidateQueries({ queryKey: YOUR_FEATURE_QUERY_KEYS.lists() })
-    },
-  })
-}
-```
-
-## Update Mutation
-
-```ts
-// hooks/useUpdateYourFeature.ts
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { YOUR_FEATURE_QUERY_KEYS } from '../constants'
-import { yourFeatureService } from '../services'
-import type { YourFeatureUpdateRequest } from '../types'
-
-export function useUpdateYourFeature(id: number) {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: (data: YourFeatureUpdateRequest) => yourFeatureService.update(id, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: YOUR_FEATURE_QUERY_KEYS.lists() })
-      queryClient.invalidateQueries({ queryKey: YOUR_FEATURE_QUERY_KEYS.detail(id) })
-    },
-  })
-}
-```
-
-## Delete Mutation
-
-```ts
-// hooks/useDeleteYourFeature.ts
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { YOUR_FEATURE_QUERY_KEYS } from '../constants'
-import { yourFeatureService } from '../services'
-
-export function useDeleteYourFeature() {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: (id: number) => yourFeatureService.delete(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: YOUR_FEATURE_QUERY_KEYS.lists() })
-    },
-  })
-}
-```
-
-## Service Layer Pattern
-
-Each feature has a service object in `services/your-feature.service.ts`. The service handles Axios calls; hooks handle caching.
-
-```ts
-import { axiosInstance } from '@/core/api'
-import { YOUR_FEATURE_ENDPOINTS } from '../constants'
-import type { YourFeaturesResponse, YourFeatureDetailResponse, YourFeatureCreateRequest } from '../types'
-
-export const yourFeatureService = {
-  async getAll(params?: YourFeatureFilterParams, signal?: AbortSignal): Promise<YourFeaturesResponse> {
-    const { data } = await axiosInstance.get<YourFeaturesResponse>(
-      YOUR_FEATURE_ENDPOINTS.BASE, { params, signal }
-    )
-    return data
-  },
-
-  async getById(id: number, signal?: AbortSignal): Promise<YourFeatureDetailResponse> {
-    const { data } = await axiosInstance.get<YourFeatureDetailResponse>(
-      YOUR_FEATURE_ENDPOINTS.DETAIL(id), { signal }
-    )
-    return data
-  },
-
-  async create(payload: YourFeatureCreateRequest, signal?: AbortSignal) {
-    const { data } = await axiosInstance.post(YOUR_FEATURE_ENDPOINTS.BASE, payload, { signal })
-    return data
-  },
-
-  async update(id: number, payload: YourFeatureUpdateRequest, signal?: AbortSignal) {
-    const { data } = await axiosInstance.put(YOUR_FEATURE_ENDPOINTS.UPDATE(id), payload, { signal })
-    return data
-  },
-
-  async delete(id: number, signal?: AbortSignal) {
-    const { data } = await axiosInstance.delete(YOUR_FEATURE_ENDPOINTS.DETAIL(id), { signal })
-    return data
-  },
-}
-```
-
-## Using Mutations in Components
-
-```tsx
-const createMutation = useCreateYourFeature()
-
-// In form onSubmit or button handler:
-createMutation.mutate(formData, {
-  onSuccess: () => {
-    showSuccess(t('feature.createSuccess'))
-    navigate({ to: '/feature' })
-  },
-  onError: (error) => {
-    showError(translateError(error))
-  },
-})
-
-// Check pending state for loading UI:
-<Button disabled={createMutation.isPending}>
-  {createMutation.isPending ? t('common.saving') : t('common.save')}
-</Button>
-```
-
-## Route Loader Prefetch
-
-For detail pages, prefetch in the route loader so data is ready before the component renders:
-
-```ts
-// routes/_layout/section/feature/$featureId/index.tsx
-loader: async ({ params, context }) => {
-  await context.queryClient.ensureQueryData({
-    queryKey: YOUR_FEATURE_QUERY_KEYS.detail(Number(params.featureId)),
-    queryFn: ({ signal }) => yourFeatureService.getById(Number(params.featureId), signal),
-  })
+expenseClaims: {
+  all: () => ["expenseClaims"] as const,
+  list: (p: ExpenseClaimListParams) => ["expenseClaims", "list", p] as const,
+  detail: (id: string) => ["expenseClaims", "detail", id] as const,
 },
 ```
 
-The component's `useYourFeature(id)` call then hits the cache immediately.
+Every key of the family starts with the same first element, so `invalidateQueries({ queryKey: queryKeys.expenseClaims.all() })` refreshes all of it.
 
-## Cache Invalidation Strategy
-
-- After **create**: invalidate `lists()`
-- After **update**: invalidate both `lists()` and `detail(id)`
-- After **delete**: invalidate `lists()`
-- For granular invalidation, pass `exact: true` or specific query keys
+## 3. Reads
 
 ```ts
-// Invalidate all lists (any params)
-queryClient.invalidateQueries({ queryKey: YOUR_FEATURE_QUERY_KEYS.lists() })
+"use client";
 
-// Invalidate exact detail
-queryClient.invalidateQueries({ queryKey: YOUR_FEATURE_QUERY_KEYS.detail(id) })
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { queryKeys } from "@/core/query/queryKeys";
+import { useOrgHeaders } from "@/core/hooks/use-org-headers";
+import { expenseClaimsApi, type ExpenseClaimListParams } from "../api/expense-claims.api";
 
-// Invalidate everything for this feature
-queryClient.invalidateQueries({ queryKey: YOUR_FEATURE_QUERY_KEYS.all })
+export function useExpenseClaims(params: ExpenseClaimListParams) {
+  const headers = useOrgHeaders();
+  return useQuery({
+    queryKey: [...queryKeys.expenseClaims.list(params), headers?.["x-branch-id"]],
+    queryFn: () => expenseClaimsApi.list(headers!, params),
+    enabled: !!headers,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  });
+}
 ```
+
+- **Tenant data always**: `enabled: !!headers` (no request with an empty tenant during a branch switch) and the branch id in the key (no other branch's rows from cache).
+- Lists: `keepPreviousData` so paging does not flash a skeleton; `isPending` → skeleton, `isError` → `ErrorState` with `refetch`, empty `items` → `EmptyState`.
+- Polling (`refetchInterval`) only where the screen is a live queue and the contract allows the load.
+- Never copy server data into `useState` to edit it; a form gets its initial values from the query once (keyed by `id` and `rowVersion`).
+
+## 4. Writes
+
+```ts
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useTranslations } from "next-intl";
+import { toast } from "sonner";
+import { ApiError } from "@/core/http/apiClient";
+
+function errorKey(err: unknown): string {
+  if (err instanceof ApiError) {
+    const code = (err.body.error as { code?: string } | undefined)?.code;
+    switch (code) {
+      case "CONFLICT": return "changedByOther";
+      case "EXPENSE_CLAIM_NOT_EDITABLE": return "notEditable";
+    }
+    if (err.status === 402) return "planLimit";
+  }
+  return "saveFailed";
+}
+
+export function useCreateExpenseClaim() {
+  const qc = useQueryClient();
+  const headers = useOrgHeaders();
+  const t = useTranslations("expenseClaims.toasts");
+  return useMutation({
+    mutationFn: (input: SaveExpenseClaimInput) => expenseClaimsApi.create(headers!, input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.expenseClaims.all() });
+      toast.success(t("saved"));
+    },
+    onError: (err: unknown) => toast.error(t(errorKey(err))),
+  });
+}
+```
+
+- Invalidate the family (and any other family the write changes, such as a balance); do not patch the cache by hand unless the screen needs an optimistic update.
+- Map the backend's error `code` (`{ error: { code, message, statusCode } }`) to a translated key; never toast `err.message` or the raw body.
+- 409 on a stale `rowVersion`: tell the user the record changed and reload it; never retry the write automatically.
+- 422 field errors: show them on the fields (`frontend-ui` §5).
+- Disable the submit button while `isPending`; one submit per click.
+- Optimistic updates only for reversible toggles, with `onMutate` snapshot, `onError` rollback and `onSettled` invalidate.
+
+## 5. Session and cache
+
+- `apiClient` handles 401 → refresh → retry once; a failed refresh ends the session (`AuthProvider` redirects). Do not add your own retry for 401.
+- `QueryClient` defaults live in `app/providers.tsx` (or `core/query/query-client-options.ts`); do not create another `QueryClient`.
+- `acc-arnfar-center` persists the cache to `sessionStorage`: on logout or account switch clear it as the repo does before the hard navigation, so the next user never sees cached rows.
+
+## 6. Tests
+
+Test the pure parts with `bun:test`: query-string builders, error-code → key mapping, mappers from DTO to view. Hooks themselves are covered by the screen check in the browser.
+
+## 7. Checklist
+
+- [ ] API module typed with the contract's DTOs; no `fetch` elsewhere
+- [ ] Key family with `all()`; branch in tenant keys; `enabled: !!headers`
+- [ ] Mutations invalidate the family; errors mapped to translated keys by `code`
+- [ ] 409, 402 and 422 handled as the contract's Errors line says

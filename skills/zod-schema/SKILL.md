@@ -1,6 +1,6 @@
 ---
 name: zod-schema
-description: "Zod 4 syntax and semantics for any TypeScript project: read BEFORE writing or editing any schema or validation code (forms, URL search params, API responses, server-action inputs, env/config). Trigger even without the word 'Zod': 'add validation to this field', 'make this optional', 'the default value isn't applying', 'defaultValues won't typecheck', 'fix this validation error'. Also when a schema is copied from docs, migrated or AI-generated — assume Zod 3 syntax until checked. Covers .default() vs .prefault() vs .catch(), z.input vs z.output and the v3→v4 rename table. Syntax only; binding to a form, route or server action stays with tanstack-form, react-tanstack-router and nextjs-server-actions."
+description: "Zod 4 syntax and semantics for any TypeScript project: read BEFORE writing or editing any schema or validation code (forms, URL search params, API responses, server-action inputs, env/config). Trigger even without the word 'Zod': 'add validation to this field', 'make this optional', 'the default value isn't applying', 'defaultValues won't typecheck', 'fix this validation error'. Also when a schema is copied from docs, migrated or AI-generated — assume Zod 3 syntax until checked. Covers .default() vs .prefault() vs .catch(), z.input vs z.output and the v3→v4 rename table. Syntax only; binding to a form stays with the repo's form code (react-hook-form in older Arnfar modules)."
 ---
 
 # Zod 4 — Schema Rules
@@ -175,10 +175,6 @@ Read the owning skill for the wiring; this skill only settles what the schema it
 
 | Context | Owning skill | The Zod-specific thing to get right |
 |---|---|---|
-| TanStack Form | `tanstack-form` | `formOptions.defaultValues` must match `z.input`. Prefer an input-shaped schema so it matches `z.infer` too. |
-| TanStack Router search params | `react-tanstack-router`, `frontend-filter-pattern` | `schema.catch(v).default(v)`: `.catch()` handles garbage in the URL, `.default(v)` handles the param being absent. Both are needed; the `.default()` value is the **output** type. Not `fallback()` from `@tanstack/zod-adapter`: with Zod 4 it loses the inferred type. |
-| Next.js Server Actions | `nextjs-server-actions` | `parsedInput` is `z.output`. What the client may send is `z.input`. Never take identity or role from `parsedInput`. |
-| nuqs (Next.js client params) | `nextjs-nuqs` | nuqs parsers replace Zod for scalar params. Only use Zod inside `parseAsJson(schema)`. Don't maintain a parallel Zod schema for the same params. |
 | React Hook Form | — | `useForm<z.input<S>, unknown, z.output<S>>(…)`. If the resolver reports a `Zod3Type` mismatch, upgrade `@hookform/resolvers`; never downgrade Zod. |
 
 ---

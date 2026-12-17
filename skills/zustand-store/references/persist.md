@@ -1,6 +1,6 @@
 # Persisting a Store
 
-Use `persist` for client state the user expects to survive a refresh: preferences, a draft, a half-filled POS cart. Do not persist auth tokens here — they stay in the existing mechanism (`storageCache` + `STORAGE_KEYS`, see `react-standard/references/storage-store.md`).
+Use `persist` for client state the user expects to survive a refresh: preferences, a draft, a half-filled POS cart. Do not persist auth tokens here — they stay in the app's auth mechanism (httpOnly cookies on the web, SecureStore on Expo).
 
 ## Template
 

@@ -1,6 +1,6 @@
 ---
 name: zustand-store
-description: "Shared client-side state with Zustand v5 — decides whether a store is the right tool (vs TanStack Query, URL params, TanStack Form, useState, Context) and how to write one: typed create<T>()(), selectors with useShallow, grouped actions, reset on logout, persist with version/migrate and Zod validation, per-request stores on Next.js, Immer for nested updates, tests. Use this whenever the user mentions zustand, a store, global or shared state, state shared between distant components, a cart, selected rows, wizard steps, sidebar open/closed, prop drilling, or asks where some client state should live — even if they never say 'Zustand'. Read BEFORE adding any store and before putting API data into client state."
+description: "Shared client-side state with Zustand v5 — decides whether a store is the right tool (vs TanStack Query, URL params, form state, useState, Context) and how to write one: typed create<T>()(), selectors with useShallow, grouped actions, reset on logout, persist with version/migrate and Zod validation, per-request stores on Next.js, Immer for nested updates, tests. Use this whenever the user mentions zustand, a store, global or shared state, state shared between distant components, a cart, selected rows, wizard steps, sidebar open/closed, prop drilling, or asks where some client state should live — even if they never say 'Zustand'. Read BEFORE adding any store and before putting API data into client state."
 ---
 
 # Client State with Zustand
@@ -29,9 +29,9 @@ Ask in this order and stop at the first yes:
 
 | # | Question | Put it in |
 |---|---|---|
-| 1 | Does it come from the server? | `tanstack-query` (Vite, or Next + Query) / Server Components (Next native) |
-| 2 | Should a shared link or a refresh keep it (page, filter, search text)? | URL — `react-tanstack-router` / `nextjs-nuqs` / `frontend-filter-pattern` |
-| 3 | Is it the value of a form being edited? | `tanstack-form` |
+| 1 | Does it come from the server? | `tanstack-query` |
+| 2 | Should a shared link or a refresh keep it (page, filter, search text)? | URL search params (`useSearchParams` + the locale-aware router) |
+| 3 | Is it the value of a form being edited? | the form's own state (react-hook-form in older modules, React state in template-based repos) |
 | 4 | Does only one component (and its children via props) need it? | `useState` |
 | 5 | Is it fixed configuration or a value a provider hands down (theme, snackbar)? | Context, as `core/` and `shared/contexts` already do |
 | 6 | Several distant components read or change it, it is not server data and not in the URL? | **Zustand** |
@@ -102,7 +102,7 @@ For a fallback value, define it once outside the selector (`const EMPTY: CartIte
 
 ## Where files live (team)
 
-Follow `feature-architecture` naming: kebab-case file with a role suffix, like `cart.store.ts` next to `cart.service.ts`.
+Follow the repo's naming (`frontend-standard` section 2): kebab-case file with a role suffix, like `cart.store.ts` next to `cart.api.ts`. Template-based repos have no zustand: do not add it; `acc-arnfar-center` uses Redux Toolkit for its spreadsheets.
 
 | Scope | Location |
 |---|---|
@@ -110,7 +110,7 @@ Follow `feature-architecture` naming: kebab-case file with a role suffix, like `
 | Used by several features | `shared/stores/<name>.store.ts` |
 | App-wide infrastructure (session-like) | `core/stores/` — and `core/` must not import from `features/` |
 
-Re-export the hooks from the folder's `index.ts` like the other layers. This adds `stores/` to the allowed feature subfolders in `feature-architecture`.
+Re-export the hooks from the folder's `index.ts` like the other layers.
 
 ## Actions: inside the store
 
@@ -127,7 +127,7 @@ Do not split by default. A single 40-line store is easier to read than three sli
 1. Call each store's reset (`resetCart()`), or register every store in one place if there are many. The docs show a `create` wrapper that records each store's reset function in a `Set` and a `resetAllStores()` helper.
 2. For persisted stores also call `useXStore.persist.clearStorage()` so the saved copy is removed, not only the in-memory state.
 
-`storageCache.clear()` (see `react-standard/references/storage-store.md`) wipes all of localStorage, including persisted stores — but it does not touch the in-memory state, so the reset call is still needed.
+A logout that clears localStorage wipes persisted stores too, but not their in-memory state, so the reset call is still needed.
 
 ## Common mistakes
 

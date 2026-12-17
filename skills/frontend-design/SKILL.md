@@ -1,6 +1,6 @@
 ---
 name: frontend-design
-description: "Aesthetic direction for UI — palette, typography, layout, and the one deliberate design risk that makes a screen not look like a templated default. Use this before laying out any brand-new screen, and whenever the user says a page/component 'looks generic', 'looks like AI made it', 'looks boring/bland/cookie-cutter', asks for a 'visual refresh', 'make this feel more premium/polished/distinctive', or pushes back on a design as forgettable — even if they don't use the word 'design'. This sets creative direction; frontend-theme-mui / frontend-theme-shadcn then implement that direction with this project's actual components and tokens."
+description: "Aesthetic direction for UI — palette, typography, layout, and the one deliberate design risk that makes a screen not look like a templated default. Use this before laying out any brand-new screen, and whenever the user says a page/component 'looks generic', 'looks like AI made it', 'looks boring/bland/cookie-cutter', asks for a 'visual refresh', 'make this feel more premium/polished/distinctive', or pushes back on a design as forgettable — even if they don't use the word 'design'. This sets creative direction; frontend-ui (web) or expo-app (Expo) then implement that direction with this project's actual components and tokens."
 license: Complete terms in LICENSE.txt
 ---
 

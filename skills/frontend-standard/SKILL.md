@@ -1,115 +1,95 @@
 ---
 name: frontend-standard
-description: "Read-FIRST dispatcher for any frontend work. Detects which framework (React+Vite vs Next.js) and which UI library (MUI vs shadcn/ui) a project uses, then points you at the matching framework skill and theme skill. Use this before writing any component, feature, form, hook, or route — and whenever you're unsure which theme or framework skill applies. Covers: the stack-detection procedure (explicit declaration first, package.json auto-detect fallback), the dispatch table for every combination, and which cross-cutting skills are framework-specific, UI-specific, or neutral."
+description: >-
+  Read-FIRST hub for any work in an Arnfar web frontend (Next.js App Router, TypeScript, Tailwind, next-intl, TanStack Query): tells the two generations of frontends apart (template-based Next 16 + Untitled UI on react-aria, or older Next 15 + react-hook-form + zod + TanStack Table), the src/ layout of arnfar-dev-template (core, features, shared, i18n), how a screen calls its backend (apiClient + TanStack Query from the browser, tenant headers from useOrgHeaders), permissions (PermissionGate, usePermission), the page rules (PageHeader, breadcrumbs, states), formatting through useFormat, tests with bun:test, and the smells a review looks for. Use it before writing or reviewing any frontend code, even when the user only says "add a page", "build this screen", "where does this component go" or shows a file under frontend/src. Names the sibling skills.
 ---
 
-# Frontend Standard — Detect the Stack, Then Dispatch
+# Arnfar frontend standard
 
-This is the **read-first** skill for all frontend work. It owns **no** framework or UI-library rules itself. Its only job: figure out which stack this project runs on, then send you to the right skills. Every cross-cutting frontend skill (`feature-architecture`, `tanstack-form`, `tanstack-query`, `frontend-filter-pattern`) delegates stack detection here instead of restating it.
+Read this first, then the repo's own `frontend/CLAUDE.md` (it wins where it differs), then one existing feature of the same kind. Sibling skills:
 
-A repo with a `pubspec.yaml` and no `package.json` is a mobile (Flutter) app, not a web frontend: do not use this skill there; read `flutter-app-standard` (resolve it from the repo folder) instead.
+| Need | Skill |
+|---|---|
+| App Router, route groups, layouts, `loading`/`error`, config, Vault, env | `nextjs-standard` |
+| Calling the backend, query keys, mutations, invalidation | `tanstack-query` |
+| Components, tokens, page shell, tables, modals, forms, states | `frontend-ui` |
+| Translations (next-intl), Lao and other locales | `frontend-i18n` |
+| Client state several components share | `zustand-store` (older repos), Redux Toolkit where the repo already has it (`acc-arnfar-center` spreadsheets) |
+| Schemas in repos that have `zod` | `zod-schema` |
+| Logs from server code | `structured-logging` |
+| Screen design | `ui-design`, `ux-heuristics`, `frontend-design` |
 
----
+## 1. Which generation is this repo?
 
-## The Two Axes
+Read `package.json` before anything else:
 
-A project is one framework **and** one UI library — the two are independent:
-
-| Axis | Options | Skill that owns the rules |
+| Signal | Generation | Follow |
 |---|---|---|
-| **Framework** | React + Vite · Next.js (App Router) | `react-standard` · `nextjs-standard` |
-| **UI library** | MUI · shadcn/ui | `frontend-theme-mui` · `frontend-theme-shadcn` |
+| `next@16`, `react-aria-components`, `@untitledui/icons`, `tailwindcss@4`, no form library | **template-based** (`arnfar-dev-template`, `acc-arnfar-center`, `payroll-arnfar`, `tax-mgmt-arnfar`, `drive-arnfar`, ...) | this skill and `frontend-ui` as written |
+| `next@15`, `react-hook-form`, `zod@3`, `@tanstack/react-table`, `zustand`, Tailwind 3 | **older module** (`organization`, `subscription`, `ciam-authentication`, `hr-module`, `accounting-module`, ...) | the repo's own patterns; data, i18n and permission rules here still apply |
+| a mix (`asset-mgmt-arnfar`: Next 16 + react-aria + RHF + zod 4) | mixed | the repo's existing feature of the same kind |
 
----
+Never bring a library from one generation into a repo of the other (no RHF or zod into a template-based repo, no Untitled UI into an older one) unless the task says so. No shadcn, MUI or server actions exist on the platform; do not add them.
 
-## Stack Detection Procedure
-
-Do this **before writing any code**. Prefer the cheapest unambiguous signal.
-
-### 1. Explicit declaration (primary — check first)
-
-If the project's `AGENTS.md` or `CLAUDE.md` (or a `README`) declares the stack, trust it:
+## 2. Layout (template-based)
 
 ```
-Stack: Next.js + shadcn
+src/
+  app/[locale]/(auth)|(private)|(public)|(fullscreen)/...   routes (thin: render a feature page)
+  app/providers.tsx                 QueryClient, Toaster, theme
+  core/                             auth/AuthProvider, http/apiClient, query/queryKeys, hooks/use-org-headers, config.ts, config/display-settings*
+  features/<feature>/               api/ hooks/ components/ pages/ types/ utils/ (lib/) index.ts
+  features/template/<x>/            platform features from the template (auth, menu, organization, subscription, settings): do not fork; change them in the template first
+  shared/components/{ui,layout}/    app UI kit (Untitled UI, adapted) and shell (Sidebar, HeaderNav, PageHeader)
+  shared/utils/, shared/hooks/      cross-feature helpers
+  i18n/                             routing, request, navigation, messages/<locale>.json
+  lib/vault-loader.ts, instrumentation.ts, proxy.ts
 ```
 
-One line, zero ambiguity. If present, skip auto-detection.
+Rules:
+- A route file only renders a feature's page component; logic lives in the feature.
+- A feature imports `core/`, `shared/` and its own folder, never another feature's internals: use that feature's `index.ts` exports, or move the shared piece to `shared/`.
+- File names in new code: kebab-case (`use-sales-quotations.ts`, `quotation-form.tsx`), even where older files are PascalCase.
 
-With several frontend roles in `AGENTS.md` (for example `frontend` and `admin-frontend`), the declaration belongs to the role: use that role's `stack:` key in `repos:`. The top-level `Stack:` line applies only when the project has one frontend role; with several roles and no `stack:` on yours, ignore the top-level line and auto-detect from your role's `package.json`.
+## 3. Data flow
 
-### 2. Auto-detect from the project (fallback)
+`features/<x>/api/<x>.api.ts` (plain object over `apiClient`, typed DTOs) → `features/<x>/hooks/use-<x>.ts` (TanStack Query, `useOrgHeaders()`) → components. Details in `tanstack-query`.
+- Calls go from the browser with `apiClient` (cookies, 401 → refresh → retry). No server actions, no `fetch` in components.
+- Tenant data: `const headers = useOrgHeaders()` → `enabled: !!headers`, `headers` passed to the API function, and the branch in the query key. Never build `x-hof-id`/`x-com-id`/`x-branch-id` by hand.
+- `app/api/*` route handlers exist only as narrow proxies the template ships; do not add new ones to reach your own backend.
 
-Read `package.json` and check for marker files:
+## 4. Permissions and plans
 
-**Framework**
-| Signal | → Framework | Skill |
-|---|---|---|
-| `next` in `dependencies` | Next.js | `nextjs-standard` |
-| `vite` + `@tanstack/react-router` | React + Vite | `react-standard` |
-| `vite` alone (no TanStack Router) | React + Vite | `react-standard` |
+- The backend enforces; the UI only hides or disables. Hide what the user can never do (`<PermissionGate permission="<service>:<menu>:<action>">`), disable with a reason what is blocked by state.
+- `usePermission(...)` returns `null` while loading: render nothing (or a skeleton) for `null`, never treat it as allowed.
+- Plan-tier limits: the plan gate components of the repo (`plan-gate-button`); a 402 from the backend becomes the upgrade message, not a generic error.
+- Menus come from the backend-resolved menu (`useMenu`); a new page needs its menu entry in `info.json` and the Organization registration (owner step).
 
-**UI library**
-| Signal | → UI library | Skill |
-|---|---|---|
-| `@mui/material` in deps | MUI | `frontend-theme-mui` |
-| `components.json` at project root | shadcn/ui | `frontend-theme-shadcn` |
-| `tailwindcss` + `@radix-ui/*` deps (no `@mui/material`) | shadcn/ui | `frontend-theme-shadcn` |
+## 5. Page rules (template-based)
 
-> A `components.json` at the root is shadcn's own config file and is the strongest shadcn signal — check for it first. `@mui/material` and shadcn are mutually exclusive in practice; if you somehow see both, ask the user which is authoritative.
+From the template's `CLAUDE.md`, enforced in review:
+- `PageHeader` for the title and actions (primary action right-most); `useSetBreadcrumbs([...])` on every page; page shell width as the repo's pages use it.
+- States: skeleton for page loading (same width in `loading.tsx`), `Spinner` only inline, `EmptyState`, `ErrorState` with retry, a route `error.tsx`.
+- Dates, numbers and money only through `useFormat()` (`formatDate`, `formatNumber`, `formatCurrency`, `formatAmountInput`/`parseAmountInputWith`): the user picks the formats (default `DD/MM/YYYY`). LAK has no decimals (`LAK 1,500,000`). Never `toLocaleString` or a hand-written format.
+- Bilingual names (`{ lo, en, ... }`) through the repo's `pickLocaleName`; never show the raw object or only `en`.
+- Before a hard navigation that changes identity (logout, switching account), clear the persisted query cache as the repo does.
+- HTML from the server goes through the repo's sanitizer before `dangerouslySetInnerHTML`.
 
-### 3. Still unsure?
+## 6. Tests and verify
 
-Ask the user: "Is this project React+Vite or Next.js? MUI or shadcn?" Don't guess when both signals are weak — the wrong theme skill produces code that won't compile.
+- `bun:test`, co-located `*.test.ts(x)`; test pure logic (mappers, money, status rules, permission decisions) and guard tests the repo keeps (`*.guard.test.ts`, messages parity).
+- Verify: `bunx tsc --noEmit` and `bun test` in `frontend/` (the template has no test script; run `bun test` directly). `next lint` is broken on Next 16; run ESLint only where the repo has `eslint.config.mjs`.
+- A screen change is checked in the browser (`ui-audit` for accessibility and phone width).
 
----
+## 7. Smells
 
-## Dispatch Table
-
-After detection, read the framework skill **and** the theme skill for the combination:
-
-| Framework | UI | Read these |
-|---|---|---|
-| React + Vite | MUI | `react-standard` + `frontend-theme-mui` |
-| React + Vite | shadcn | `react-standard` + `frontend-theme-shadcn` |
-| Next.js | MUI | `nextjs-standard` + `frontend-theme-mui` |
-| Next.js | shadcn | `nextjs-standard` + `frontend-theme-shadcn` |
-
-Then read `feature-architecture` for folder layout, and the specialist skills (`tanstack-query`, `tanstack-form`, etc.) for each layer. On Next.js, add **`nextjs-server-actions`** for every write path. For state shared between distant components that is neither server data nor in the URL (cart, selection, wizard progress), read **`zustand-store`**.
-
----
-
-## Which Skills Are Framework-Specific, UI-Specific, or Neutral
-
-This tells you what changes when the stack changes — so you know what to re-read.
-
-**Framework-specific** (differ between Vite and Next.js — read the matched framework skill):
-- Project setup / scaffolding
-- Routing — `react-tanstack-router` (Vite) vs Next App Router (`nextjs-standard`)
-- Provider composition / app entry
-- Data fetching entry points (client-only vs server components)
-- i18n library — `react-i18next` (Vite) vs `next-intl` (Next.js), both dispatched from `frontend-i18n`
-
-**UI-library-specific** (differ between MUI and shadcn — read the matched theme skill):
-- All component tags, styling (`sx` vs Tailwind `className`), tokens, dark mode
-- The `App*` TanStack Form field components (`references/form-composition.md` in each theme skill)
-- The data-table implementation — `material-react-table` (MUI) vs the shadcn TanStack-Table wrapper (`frontend-theme-shadcn`)
-- Shared UI primitives (`SectionCard`, `InfoRow`, dialogs, skeletons)
-
-**Conditional — the data-fetching layer** (depends on the project, not just the framework):
-- Vite projects always use **TanStack Query** → read `tanstack-query`.
-- Next.js projects have a choice for **reads**: **native** (Server Components, *no* TanStack Query) or **TanStack Query on client components**. Detect via `@tanstack/react-query` in `package.json` — **absent on a Next.js app ⇒ native only; do not add TanStack Query or read `tanstack-query`.** See `nextjs-standard` → "Data Fetching".
-
-**The mutation layer** — this one *is* framework-specific and has no fallback:
-- Vite → `useMutation` / `mutate` → read `tanstack-query`.
-- Next.js → **Server Actions with `next-safe-action` + Zod** → read **`nextjs-server-actions`**, regardless of whether TanStack Query is present.
-
-**Split by framework, one skill** — `frontend-i18n` owns the conventions (key naming, both-locale-files, the Zod schema factory) but the **library differs**: `react-i18next` on Vite, `next-intl` on Next.js. Read its SKILL.md, then the reference file matching the detected framework. Don't carry i18next syntax into a Next.js project — interpolation and plural syntax differ and fail silently.
-
-**Neutral** (identical regardless of stack — read the skill as-is):
-- `feature-architecture` — folder layout, build order, layer flow
-- `tanstack-form` — `useAppForm`, validators, `withForm`/`FormGroup` logic (the field *components* it renders are UI-specific)
-- `frontend-filter-pattern` — URL-as-source-of-truth logic
-- `zustand-store` — when a store is the right tool for shared client state, and how to write one (only its per-request provider, in `references/nextjs.md`, is Next.js-specific)
-
-> Rule of thumb: **logic is neutral, presentation is UI-specific, plumbing is framework-specific.** When a skill needs a component tag or a route file, it defers to the matched theme/framework skill rather than hardcoding MUI or Vite.
+| Smell | Fix |
+|---|---|
+| `fetch(` or `apiClient` in a component | API function + hook |
+| `useQuery` with tenant data and no `enabled: !!headers` or no branch in the key | follow `tanstack-query` §3 |
+| Raw hex, `text-gray-900`, `z-[999]`, `text-[10px]`, `w-[...]` | semantic tokens (`frontend-ui`) |
+| Literal user-facing string | `useTranslations` key in every locale |
+| `new Date().toLocaleDateString()`, `amount.toFixed(2)` for LAK | `useFormat()` |
+| Another feature's internal file imported | its `index.ts` or `shared/` |
+| A permission check that treats `null` as allowed | loading state |
+| Edits under `features/template/` for one app's need | raise it: the template change goes to `arnfar-dev-template` |

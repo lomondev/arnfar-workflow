@@ -5,7 +5,7 @@ description: "Visual design rules for screens in app and back-office UIs: a pers
 
 # UI design (app and back office)
 
-Used by `designer` to fill the `Personality:`, `Visual:` and `Icons:` lines of `01-design.md`, and by `/review-standards ux` as a checklist. Never code. Components, tokens and code belong to the theme skill of the stack (`frontend-theme-mui`, `frontend-theme-shadcn`): this skill decides what a screen should look like, not how to build it. Motion, accessibility (WCAG 2.2), phone and responsive rules, effects and illustrations live in `references/`: section 9 says which file to read and when. A built page is checked with `ui-audit` (and `motion-audit` for motion).
+Used by `designer` to fill the `Personality:`, `Visual:` and `Icons:` lines of `01-design.md`, and by `/review-standards ux` as a checklist. Never code. Components, tokens and code belong to the stack's UI skill (`frontend-ui` on template-based Arnfar web apps, `expo-app` on Expo): this skill decides what a screen should look like, not how to build it. Motion, accessibility (WCAG 2.2), phone and responsive rules, effects and illustrations live in `references/`: section 9 says which file to read and when. A built page is checked with `ui-audit` (and `motion-audit` for motion).
 
 ## 0. Order of authority
 Higher wins: the request and `00-brief.md`; `conventions:` in `AGENTS.md`; the project's design system and prototype (the `Project type` block of `00-brief.md` names them: README, tokens, icon set); installed components and library versions; `ux-heuristics` Blocker and Major items; this skill; `frontend-design`.
@@ -60,25 +60,25 @@ Regions run top to bottom; leave out any region the task does not need.
 - **Success:** confirm in past tense near the action, with undo when reversible, and leave a next step.
 
 ## 6. Icons
-- One icon set per project: the design system's, else the theme skill's (lucide-react for shadcn, @mui/icons-material for MUI). One style within it: the design system's stroke, or one MUI variant everywhere.
+- One icon set per project: the design system's, else the stack's (`@untitledui/icons` on template-based Arnfar web apps, `lucide-react-native` on Expo, `lucide-react` elsewhere). One style within it.
 - The same action has the same icon on every screen. Main actions get icon plus text; an icon alone only for universal actions, with an accessible label and a tooltip.
-- Common actions. Names can differ by installed version, so check the package before writing them. MUI names are base names: add the project's variant suffix (Outlined, Rounded and so on).
+- Common actions. Names can differ by installed version, so check the package before writing them.
 
-| Action | lucide-react | MUI |
+| Action | @untitledui/icons | lucide-react(-native) |
 |---|---|---|
-| add | Plus | Add |
-| edit | Pencil | Edit |
-| delete | Trash2 | Delete |
-| search | Search | Search |
-| filter | Filter | FilterList |
-| close | X | Close |
-| more | MoreHorizontal | MoreHoriz |
-| back | ArrowLeft | ArrowBack |
-| settings | Settings | Settings |
-| download, upload | Download, Upload | Download, Upload |
-| copy | Copy | ContentCopy |
-| view | Eye | Visibility |
-| expand | ChevronDown | ExpandMore |
+| add | Plus | Plus |
+| edit | Edit05 | Pencil |
+| delete | Trash01 | Trash2 |
+| search | SearchLg | Search |
+| filter | FilterLines | Filter |
+| close | XClose | X |
+| more | DotsHorizontal | MoreHorizontal |
+| back | ArrowLeft | ArrowLeft |
+| settings | Settings01 | Settings |
+| download, upload | Download01, Upload01 | Download, Upload |
+| copy | Copy01 | Copy |
+| view | Eye | Eye |
+| expand | ChevronDown | ChevronDown |
 
 If the design system or the reference shows another icon for an action, it wins. An element with no icon in the reference gets none.
 
@@ -115,4 +115,4 @@ Read only what the screen needs; the table is the whole rule. A file you skip is
 | `craft.md` | the Personality is Customer app or Self-serve, or you write a `Visual:` line with cards, a dashboard, a hero or a status bar | Back office, Work tool or Official service with a design system: `effects.md` already covers it |
 | `illustration.md` | the same Personality, or they show or name image, picture, hero, illustration, banner, voucher, Lottie or Rive | none of those: write `Images: none` |
 
-A builder (`frontend`) also reads `references/motion.md` and `references/effects.md` of the theme skill (`frontend-theme-mui`, `frontend-theme-shadcn`) when it builds that kind of element. `ui-audit` and `motion-audit` read these files themselves.
+A builder (`frontend`) also reads `references/motion.md` and `references/effects.md` of the stack's UI skill (`frontend-ui`, `expo-app`) when it builds that kind of element. `ui-audit` and `motion-audit` read these files themselves.

@@ -16,7 +16,7 @@ Read the skill `arnfar-platform` first when it applies: its rules (ask before co
 | The target folder does not exist or is empty | this skill |
 | The folder has a `package.json`, `backend/` or `frontend/` | stop: the repo has code; feature plans fill gaps through `reuse:` |
 | The new thing is a platform *module* (internal backend that apps call with an API key) | this skill, but say that modules follow `ciam-authentication` as the style reference and the template's app shell may be removed later by a feature plan |
-| A Flutter, Expo or Rust project | stop: not covered; the template is Bun + Next.js only |
+| An Expo or Rust project | stop: not covered; the template is Bun + Next.js only (an Expo app starts from `inventory-service/frontend` by the owner) |
 
 ## 2. Ask once
 

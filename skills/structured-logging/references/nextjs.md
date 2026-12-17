@@ -1,6 +1,6 @@
 # Next.js server code
 
-Next.js frontends in the platform are thin: most calls go from the browser to the backend (`apiClient` and the `rewrites` in `next.config.ts`), so the backend is the outermost service that assigns `x-request-id`. Next.js server code logs only what it does itself: route handlers under `app/api/`, server actions, server components that call `BACKEND_URL`.
+Next.js frontends in the platform are thin: most calls go from the browser to the backend (`apiClient` and the `rewrites` in `next.config.ts`), so the backend is the outermost service that assigns `x-request-id`. Next.js server code logs only what it does itself: route handlers under `app/api/`, server components that call `BACKEND_URL`, and server actions where an older repo has them (`nextjs-standard`: no new ones).
 
 ## Contents
 

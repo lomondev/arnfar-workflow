@@ -83,11 +83,11 @@ The platform stack is Bun with Elysia, Drizzle and PostgreSQL (postgres.js) on t
 | Use | Skills |
 |---|---|
 | Backend | `backend-standard` (hub), `backend-crud`, `backend-postgres`, `backend-request-response`, `backend-error-validation`, `backend-auth`, `backend-events`, `structured-logging` |
-| Frontend | `nextjs-standard`, `nextjs-server-actions`, `nextjs-nuqs`, `tanstack-query`, `frontend-i18n` (next-intl), `zod-schema`, `zustand-store`, `frontend-theme-shadcn` (only when `components.json` exists), `frontend-design`, `ui-design`, `ux-heuristics`, `ui-audit`, `motion-audit` |
-| Any | `github-flow`, `ponytail`, `ponytail-review` |
-| No | `react-standard`, `react-tanstack-router`, `material-react-table`, `tanstack-form`, `frontend-theme-mui`, `feature-architecture` (React + Vite); the `flutter-*` and `dart-*` skills |
+| Web frontend | `frontend-standard` (hub), `nextjs-standard`, `tanstack-query`, `frontend-i18n`, `frontend-ui` (template-based repos), `zod-schema` and `zustand-store` (only where the repo already has them), `frontend-design`, `ui-design`, `ux-heuristics`, `ui-audit`, `motion-audit` |
+| Mobile (Expo) | `expo-app` (hub), `tanstack-query`, `frontend-i18n`, plus the repo's own `.claude/skills` (`mobile-ux`, `money-input`) |
+| Any | `github-flow`, `ponytail`, `ponytail-review`, `structured-logging` |
 
-The backend skills are written for this stack and name the repos they were read from; the repo's own `backend/CLAUDE.md` and an existing module of the same kind still win where they differ. Rust services (the Notification hub, ArnPay) have no plugin skill: follow their own `CLAUDE.md`.
+The backend, web and Expo skills are written for this stack and name the repos they were read from; the repo's own `backend/CLAUDE.md` and an existing module of the same kind still win where they differ. Rust services (the Notification hub, ArnPay) have no plugin skill: follow their own `CLAUDE.md`.
 
 ## 8. Always
 
