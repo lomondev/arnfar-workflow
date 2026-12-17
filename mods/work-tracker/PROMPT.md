@@ -1,0 +1,73 @@
+# Prompt: build the "work-tracker" Claude Code mod
+
+Copy everything below the line into a Claude Code session (desktop app Code tab or `claude` in a terminal).
+
+---
+
+Build me a Claude Code **mod** (a plugin with a hooks module) called `work-tracker`. Load the `plugin-authoring` skill first and follow its rules for where to write the mod, the file layout, the `$.state` contract, validation and tests. Read the types file it names before writing code; grep it for every event and element you use instead of guessing.
+
+## What it does
+
+A professional status tracker for my Claude Code work, in two parts:
+
+1. **A band above the prompt** (`ui.render` on `{ component: 'AbovePrompt' }`) with **3 columns** side by side, each a third of the width, each with a small grey uppercase heading and 3 lines:
+
+   | WORKFLOW | TOKENS | GIT |
+   |---|---|---|
+   | `● Complete <current task text>` (status dot + word in status color, task dimmed, truncated with …) | `361.1k tokens · $9.00` | `⎇ main ±10` (`clean` in green when nothing changed) |
+   | `tasks ✓14 ✗0 · checks 3✓ 1✗` | `63.5k out · 15.1M cache · last 9.7k` (last = last task's tokens) | `↑0 ↓0 · 2 open PRs` (`no upstream` when none) |
+   | `3 errors · last: Write` (`no errors` in green) | context bar `███░░░░░░░ 30% ctx` | buttons **Board** · **Reset** · **Hide** (plain, dim) |
+
+   Below 72 body columns (`e.props.bodyColumns`), stack the columns vertically.
+
+2. **A Work board pane** (`$.ui.open({ id: 'work-board', title: 'Work board' })`, drawn by `ui.render` on `{ component: 'Pane', requestId: 'work-board' }`) with 3 bordered columns (row layout from 96 body columns, stacked below that):
+
+   - **Workflow:** every task (one per prompt I send, newest first, max 25 shown) as a clickable `Button` (`plain`, key `task-<id>`) showing status icon, prompt, duration, step count and error count. Clicking selects it. Under the list: the selected task's **steps** (each tool call): status icon (◌ running, ✓ ok, ✗ error, ⊘ denied), `↳` for subagent calls, tool name, a `check` tag for test/lint/typecheck runs, a short summary, duration, and the error text in red under a failed step. Show `+N earlier steps` when trimmed.
+   - **Tokens:** session in / out / cache, cost, a `Progress` bar for context %; the selected task's tokens, model, duration, steps, checks; a **Problems** list (the task's errors, failed checks, tasks over 300k tokens, over 60 tool calls, context ≥60% warning / ≥80% error); and a per-task token bar chart (`█░`, mono, last 12 tasks, selected one in the accent color).
+   - **Git:** every repo the session and its recent tasks touched (session cwd first, max 6). Per repo: name, branch, changed-file count, ↑ahead ↓behind upstream, base (`origin/dev`, else `origin/main`, else `origin/master`); the 6 most recent local branches with `merged` (green) / `not merged` (amber) against the base, the matching PR badge (`#12 open|draft|merged|closed`) or `no PR`, and age; other PRs as `Link`s; a note when `gh` fails. A **Refresh** button forces a reload.
+
+## Commands
+
+Register in `session.start` with `$.command.register` and answer with `command.run` hooks matched on `{ command }`:
+
+- `/band` — toggle the band; reply "Band shown." / "Band hidden. /band to show it."
+- `/board` — open the Work board and force a git refresh.
+- `/tracker-reset` — clear counters, tasks and selection; show the band.
+- Terminal only: `ui.key` hook on `{ component: 'Prompt', key: 'ctrl+x b' }` toggles the band (the desktop app does not hand keys to mods; say so in a comment).
+
+Open the board on `session.start` too (`void openBoard($)`; it waits if the window is too narrow).
+
+## Data it tracks
+
+State in `$.state` atoms (`atom`, `read`, `update` from `claude-code`), all declared in `types/index.d.ts` under `interface PluginState { 'work-tracker': { ... } }`, list atoms with a `shape` tag (`tasks-1`, `repos-1`) declared as `Shaped<T>`:
+
+- `stats`: branch, dirty, tokensIn/Out/Cached, contextPercent, costUsd, task text, status (`idle|running|done|failed|aborted`), tasksDone/Failed, testsPassed/Failed, toolErrors, lastError.
+- `tasks: Task[]` (max 40): id (= main-loop `turnId`), prompt, status, startedAt, durationMs, tokens in/out/cached, model, steps (max 60, plus total `stepCount`), errors (max 20), checksPassed/Failed, paths touched.
+- `currentTask`, `selected`, `repos: RepoInfo[]`, `isGitBusy`, `isHidden`.
+
+Events:
+
+- `turn.start` (main loop only, `e.agentId === undefined`): push a new running task (`↻ continued` when `e.text` is empty), set it current, set band status running.
+- `tool.call`: add a running step to the current task (summary: Bash → `description` or command; file tools → file name; Grep/Glob → pattern; Agent → description; Skill → skill name). Collect touched paths from `git -C <path>`, `cd <path>`, `file_path`, `path`. `await next(e)`, then mark ok / error (`r.isError`, text from `r.text`) / denied (`r.deny`) with duration. A Bash command matching test/typecheck/lint/check (bun/npm/pnpm/yarn test|typecheck|lint|check, vitest, jest, playwright test, tsc, go test|vet, cargo test|clippy|check, pytest) is a **check**: count pass/fail, toast on failure.
+- `turn.complete`: add `e.usage` tokens (input + cache_creation as in, output, cache_read as cached) to the task (subagent turns add to the current main task) and to session stats; on the main loop set status (`aborted` if `isAborted`, `failed` on `error` / `refusal`, else `done`), duration, mark unfinished steps, then refresh `$.session.usage()` (context %, cost) and refresh git in the background. Toast on failure.
+
+Git via `$.process.run(['git', '-C', root, ...], { timeoutMs: 5000 })`: `rev-parse --show-toplevel` (try the path, then its parent dir), `rev-parse --abbrev-ref HEAD`, `status --porcelain`, `rev-list --left-right --count @{u}...HEAD`, `rev-parse --verify --quiet <base>`, `for-each-ref --sort=-committerdate --count=6 --format=%(refname:short)|%(committerdate:relative) refs/heads`, `branch --merged <base> --format=%(refname:short)`. PRs via `gh pr list --state all --limit 8 --json number,title,state,isDraft,headRefName,url` (cwd = repo root, 10 s timeout), at most once per 2 minutes per repo unless forced.
+
+## Look
+
+Claude-native and quiet: theme color keys only (`claude` accent for running and the context bar, `success`, `error`, `warning`, `inactive`, `subtle`, `merged`), so light and dark mode both work. Zero counts grey. Sizes `caption` / `footnote`, weights `medium` / `semibold`, `tabular` numbers, `wrap="truncate-end"` + `maxLines={1}` on every line. No borders on the band; rounded `subtle` borders on the board columns.
+
+## Rules learned the hard way
+
+- **Never put a `Box` or a `<>` fragment inside a `Text`.** The band is then dropped silently ("Box inside an inline element"). Nest only `Text` in `Text`; wrap optional groups in `<Text>`.
+- **A helper that takes `$` must be a top-level function declaration** (not a closure inside `register`), or validate refuses it. Type it as `EngineInterface`.
+- **`/band` hide must not stick:** reset `isHidden` to false in `session.start`, which also runs on every reload.
+- **Gating hooks** (`tool.call`, `command.run`): `.catch(() => undefined)` on every state write, so a failed write never blocks a tool call.
+- Test hooks in `*.test.tsx` with `claude-code/testing`: stub `clock.now`, `session.cwd`, `session.usage`, `process.run`, `turn.start` (return `{ turnId: e.turnId }`), `turn.complete`, `tool.call`. Drive a real task (turn.start → tool calls, one failing → turn.complete) **before** mounting, so the optional parts draw. Mount the band and the board on `desktop`, `terminal`, `vscode`, `mobile` and find the headings, the task button and the error text.
+
+## Done means
+
+1. `claude plugin validate <mod folder>` passes with no `error TS`.
+2. `claude plugin test <mod folder>` passes.
+3. After the reload, the band shows 3 columns above the prompt and `/board` opens the board.
+4. Install it for every repo: copy the mod to `~/.claude/local-plugins/work-tracker/`, add `~/.claude/local-plugins/.claude-plugin/marketplace.json` (`{"name":"lomon-local","owner":{"name":"Lomon"},"plugins":[{"name":"work-tracker","source":"./work-tracker","description":"Status band and work board: tasks, tokens, git branches and PRs"}]}`), run `claude plugin marketplace add ~/.claude/local-plugins` and `claude plugin install work-tracker@lomon-local --scope user`, remove the session's own copy so it doesn't load twice, then `/reload-plugins`. Later edits: change the folder, `/reload-plugins`.

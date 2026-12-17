@@ -8,6 +8,11 @@
       "name": "arnfar-workflow",
       "source": "./",
       "description": "Plan commands, sub-agents, review gates and stack skills for Arnfar projects."
+    },
+    {
+      "name": "work-tracker",
+      "source": "./mods/work-tracker",
+      "description": "Status band and work board: tasks, tokens, git branches and PRs."
     }
   ],
   "description": "Arnfar agent workflow plugins"

@@ -22,6 +22,7 @@ Test results and the facts each host setup rests on are in [`docs/hosts.md`](doc
 | Stack skills | `backend-*`, `frontend-*`, `nextjs-standard`, `tanstack-query`, `expo-app`, `zod-schema`, `zustand-store`, `structured-logging`, `github-flow`, `ponytail`, `ponytail-review` and others (36 skills in total) |
 | Sub-agents | `designer`, `contract`, `backend`, `frontend`, `mobile`. Bundled for Claude Code; for Codex and Cursor they are installed once with `tools/install-agents.sh` (see Install). Without them plans run with `Execution: inline` |
 | Tools | `tools/resolve-skill.sh` (finds a skill, nearest copy first), `tools/check-plugin.sh` (static checks), `tools/build-hosts.sh` (generates per-host agent files), `tools/install-agents.sh` (opt-in install of agents for Codex and Cursor), `tools/handoff-status.sh` (status of handoff files for `/team-status`) |
+| Mods | `mods/work-tracker`: a separate Claude Code plugin in the same marketplace (`work-tracker@arnfar`). Status band above the prompt and a `/board` pane: tasks and their steps, tokens per task, git branches and PRs. `PROMPT.md` beside it rebuilds it from scratch. See `mods/work-tracker/README.md` |
 
 Skill lookup order: project folders (`.cursor/skills`, `.claude/skills`, `.agents/skills`, walking up from the repo), then `~/.cursor/skills`, `~/.agents/skills`, `~/.claude/skills`, then this plugin's `skills/`. The nearest copy wins whole, with no merging, so a project can override any skill.
 
@@ -128,6 +129,7 @@ codex/agents/          generated: Codex role files (.toml)
 cursor/agents/         generated: Cursor agent files
 agent-refs/            files the designer agent reads
 hooks/                 SessionStart hook and one hook file per host
+mods/work-tracker/     separate Claude Code mod (band + work board), own plugin.json, tests and PROMPT.md
 tools/                 resolve-skill.sh, check-plugin.sh, build-hosts.sh, install-agents.sh, handoff-status.sh
 docs/hosts.md          host facts and test status
 ```

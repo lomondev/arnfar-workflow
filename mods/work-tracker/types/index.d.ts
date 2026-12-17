@@ -1,0 +1,92 @@
+export type TaskStatus = 'idle' | 'running' | 'done' | 'failed' | 'aborted'
+
+export type Stats = {
+  branch: string | null
+  dirty: number
+  tokensIn: number
+  tokensOut: number
+  tokensCached: number
+  contextPercent: number | null
+  costUsd: number | null
+  task: string
+  status: TaskStatus
+  turnTools: number
+  turnErrors: number
+  tasksDone: number
+  tasksFailed: number
+  testsPassed: number
+  testsFailed: number
+  toolErrors: number
+  lastError: string | null
+}
+
+/** One tool call inside a task: what ran and how it ended. */
+export type Step = {
+  id: string
+  tool: string
+  summary: string
+  status: 'running' | 'ok' | 'error' | 'denied'
+  isCheck: boolean
+  isSubagent: boolean
+  ms: number | null
+  error: string | null
+}
+
+/** One prompt you sent and everything Claude did for it. */
+export type Task = {
+  id: string
+  prompt: string
+  status: Exclude<TaskStatus, 'idle'>
+  startedAt: number
+  durationMs: number | null
+  tokensIn: number
+  tokensOut: number
+  tokensCached: number
+  model: string | null
+  steps: Step[]
+  stepCount: number
+  errors: string[]
+  checksPassed: number
+  checksFailed: number
+  paths: string[]
+}
+
+export type Pr = {
+  number: number
+  title: string
+  state: string
+  isDraft: boolean
+  head: string
+  url: string
+}
+
+export type BranchInfo = { name: string; age: string; isMerged: boolean; isCurrent: boolean }
+
+export type RepoInfo = {
+  root: string
+  name: string
+  branch: string | null
+  dirty: number
+  ahead: number | null
+  behind: number | null
+  base: string | null
+  branches: BranchInfo[]
+  prs: Pr[] | null
+  prNote: string | null
+  checkedAt: number
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    'work-tracker': {
+      stats: Stats
+      isHidden: boolean
+      isCompact?: boolean
+      tasks: Shaped<Task[]>
+      currentTask: string | null
+      selected: string | null
+      repos: Shaped<RepoInfo[]>
+      isGitBusy: boolean
+    }
+  }
+}

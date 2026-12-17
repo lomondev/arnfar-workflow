@@ -1,0 +1,10 @@
+{
+  "name": "work-tracker",
+  "version": "0.1.0",
+  "description": "Status band: branch, tokens, context, cost, current task, task done/failed, test pass/fail, tool errors",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Arnfar"
+  },
+  "license": "MIT"
+}
