@@ -17,7 +17,7 @@ Test results and the facts each host setup rests on are in [`docs/hosts.md`](doc
 
 | Part | Contents |
 |---|---|
-| Plan skills | `plan-fe`, `plan-be`, `plan-mobile`, `plan-contract`, `project-profile`, `project-scaffold`, `plan-design`, `team-status`, `review-standards` (they were slash commands; as skills the same files work on every host) |
+| Plan skills | `plan-fe`, `plan-be`, `plan-mobile`, `plan-contract`, `project-profile`, `project-scaffold`, `plan-design`, `team-status`, `skill-lessons`, `review-standards` (they were slash commands; as skills the same files work on every host) |
 | Workflow rule | `agent-workflow`: routes requests to the plan skills, defines review gates and skill lookup. A SessionStart hook injects it into every session whose workspace has an `AGENTS.md` with `repos:` (one notice line elsewhere) |
 | Stack skills | `backend-*`, `frontend-*`, `nextjs-standard`, `tanstack-query`, `expo-app`, `zod-schema`, `zustand-store`, `structured-logging`, `github-flow`, `ponytail`, `ponytail-review` and others (36 skills in total) |
 | Sub-agents | `designer`, `contract`, `database`, `backend`, `frontend`, `mobile`, one per kind of file (who writes what: [`parallel.md`](skills/agent-workflow/references/parallel.md) §1). Bundled for Claude Code; for Codex and Cursor they are installed once with `tools/install-agents.sh` (see Install). Without them plans run with `Execution: inline` |
@@ -98,6 +98,8 @@ designer ‖ contract ─▶ approve 01 + 02 ─┬─ backend area:  database �
 ```
 
 **4c. Each task gets the model that fits it.** Design and contract run on `opus` (`fable` for an open architecture or a new kind of screen), routine code on `sonnet`, risky code (money, permission, tenant, locks, shared code, a migration on a filled table) on `opus`, and every review on `opus`. The plan writes a `model:` line with its reason into each task, so you approve it with the plan; `models: { brief, coding, review }` in `AGENTS.md` overrides it (`auto`, `inherit` or a model name). Rules: [`skills/agent-workflow/references/models.md`](skills/agent-workflow/references/models.md). On Claude Code a `PreToolUse` hook (`hooks/agent-model.mjs`) enforces it: a launch of one of this plugin's agents, or of a reviewer, with no model or a model below the rule gets the right one, also for work with no plan (`references/models.md` §4).
+
+**4d. A problem solved once stays solved.** Each agent notes the problems it hits in the `Problems` line of its report (what failed, cause, fix, the rule that prevents it). When the task is done the orchestrator writes one lesson per real problem to `docs/handoffs/lessons.md` with `tools/lessons.sh`; every later plan reads the open lines into its `Invariants`. A lesson that holds for any project on the stack is marked `general` and queued: in a checkout of this plugin, `/skill-lessons apply <handoff root>` puts it into the skill that should have said it, and you review the diff (skill `skill-lessons`).
 
 **5. Review gates run during the work.** `/review-standards code` runs after each task marked `review: yes` and once over the whole plan. Agents never run `git add`, `git commit` or `git push`; you decide that afterwards (for example with `/github-flow`).
 

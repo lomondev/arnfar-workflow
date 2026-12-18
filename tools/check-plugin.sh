@@ -66,4 +66,13 @@ if command -v node >/dev/null 2>&1 || command -v bun >/dev/null 2>&1; then
   hm arnfar-workflow:frontend 'list page'                                        ''                  '"action":"keep"'
   rm -rf "$tmp"
 fi
+# 12 lessons.sh: add, duplicate, pending, mark
+lt="$(mktemp -d)"
+bash tools/lessons.sh add "$lt" backend-postgres general f/B1 "Money columns are bigint." >/dev/null
+bash tools/lessons.sh add "$lt" backend-postgres general f/B2 "money columns are BIGINT" | grep -q '^duplicate' || bad "lessons.sh did not refuse a duplicate"
+bash tools/lessons.sh add "$lt" none project f/F1 "Reuse SupplierSelect." >/dev/null
+[ "$(bash tools/lessons.sh pending "$lt" | wc -l | tr -d ' ')" = 1 ] || bad "lessons.sh pending should list 1 general lesson"
+bash tools/lessons.sh mark "$lt" 1 applied >/dev/null
+[ -z "$(bash tools/lessons.sh pending "$lt")" ] && [ "$(bash tools/lessons.sh list "$lt" | wc -l | tr -d ' ')" = 1 ] || bad "lessons.sh mark applied did not close the lesson"
+rm -rf "$lt"
 [ $fail = 0 ] && echo "OK: plugin checks passed ($(ls skills | wc -l | tr -d ' ') skills)"; exit $fail
