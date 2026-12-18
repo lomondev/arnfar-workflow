@@ -1,7 +1,7 @@
 {
   "name": "work-tracker",
-  "version": "0.2.0",
-  "description": "Status band: branch, tokens, context, cost, current task, task done/failed, test pass/fail, open errors with their cause, and auto-fix",
+  "version": "0.3.0",
+  "description": "Status band: branch, tokens, context, cost, current task, task done/failed, test pass/fail, errors detected, auto-fixed and closed by themselves",
   "types": "./types/index.d.ts",
   "author": {
     "name": "Arnfar"

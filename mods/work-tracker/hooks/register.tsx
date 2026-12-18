@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { AutoFix, BranchInfo, ErrorItem, Pr, RepoInfo, Stats, Step, Task, TaskStatus } from '../types'
+import type { AutoFix, BranchInfo, ErrorItem, ErrorKind, Pr, RepoInfo, Stats, Step, Task, TaskStatus } from '../types'
 
 const EMPTY: Stats = {
   branch: null,
@@ -28,8 +28,13 @@ const MAX_TASKS = 40
 const MAX_STEPS = 60
 const GH_EVERY_MS = 120_000
 const MAX_ERRORS = 60
-/** How often one error is sent to Claude by auto-fix before it is left to you. */
-const MAX_FIX_ATTEMPTS = 2
+/** How often auto-fix sends one error before it is left to you: a failed check twice, anything else once. */
+const MAX_FIX_ATTEMPTS: Record<ErrorKind, number> = { check: 2, error: 1, probe: 0 }
+/** The tool Claude closes an error with when no re-run can prove the fix. */
+const RESOLVE_TOOL = 'mcp__work-tracker__resolve_error'
+/** $.store key: how often each error id was sent, kept apart from $.state so a lost state cannot send one again. */
+const SENT_KEY = 'sent'
+const MAX_SENT_KEPT = 200
 /** Auto-fix turns in a row without a prompt of yours: stops a fix loop. */
 const MAX_AUTO_RUNS = 3
 
@@ -40,7 +45,7 @@ const currentTask = atom({ plugin: 'work-tracker', key: 'currentTask' } as const
 const selected = atom({ plugin: 'work-tracker', key: 'selected' } as const, null as string | null)
 const repos = atom({ plugin: 'work-tracker', key: 'repos' } as const, [] as RepoInfo[], { shape: 'repos-1' })
 const isGitBusy = atom({ plugin: 'work-tracker', key: 'isGitBusy' } as const, false)
-const errors = atom({ plugin: 'work-tracker', key: 'errors' } as const, [] as ErrorItem[], { shape: 'errors-1' })
+const errors = atom({ plugin: 'work-tracker', key: 'errors' } as const, [] as ErrorItem[], { shape: 'errors-2' })
 const openError = atom({ plugin: 'work-tracker', key: 'openError' } as const, null as string | null)
 const autoFix = atom({ plugin: 'work-tracker', key: 'autoFix' } as const, 'all' as AutoFix)
 const autoRuns = atom({ plugin: 'work-tracker', key: 'autoRuns' } as const, 0)
@@ -67,6 +72,56 @@ const STEP: Record<Step['status'], { icon: string; color: string }> = {
 // Commands that count as a test / check run: pass or fail is the Bash exit.
 const TEST_RE =
   /\b(bun|npm|pnpm|yarn|npx|bunx)\s+(run\s+)?(test|typecheck|lint|check)\b|\bvitest\b|\bjest\b|\bplaywright\s+test\b|\btsc\b|\bgo\s+(test|vet)\b|\bcargo\s+(test|clippy|check)\b|\bpytest\b/
+
+// A check whose exit a pipe or `|| true` hides: its output decides.
+const MASKED_RE = /\|\s*(tail|head|tee|grep|cat|less|sed|awk)\b|\|\|\s*(true|:)|;\s*echo\b/
+const FAIL_LINE_RE = /\berror TS\d+|^error(\[E\d+\])?:|^panic:|Traceback \(most recent call last\)|^--- FAIL|^FAIL\b|npm ERR!|ELIFECYCLE/m
+
+/** True when a check's output reports failures though the command exited 0. */
+function looksFailed(output: string): boolean {
+  const t = output.slice(-6000)
+  if (FAIL_LINE_RE.test(t)) return true
+  for (const m of t.matchAll(/\b(\d+)\s+(?:tests?\s+)?(?:failed|failing|fail|errors?)\b/gi)) {
+    if (Number(m[1]) > 0) return true
+  }
+  return false
+}
+
+// Commands that only look: a non-zero exit from these is an answer, not a fault.
+const READ_ONLY = new Set([
+  'ls', 'cat', 'head', 'tail', 'grep', 'rg', 'which', 'type', 'stat', 'test', '[', 'echo', 'printf', 'pwd', 'wc', 'file',
+  'du', 'df', 'env', 'printenv', 'sort', 'uniq', 'cut', 'tr', 'diff', 'cmp', 'jq', 'tree', 'realpath', 'readlink',
+  'basename', 'dirname', 'date', 'whoami', 'id', 'uname', 'ps', 'true', 'false',
+])
+const READ_ONLY_SUB: Record<string, Set<string>> = {
+  git: new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'describe', 'for-each-ref', 'rev-list', 'merge-base', 'blame', 'ls-remote', 'cat-file', 'shortlog']),
+  gh: new Set(['pr list', 'pr view', 'pr status', 'pr checks', 'run list', 'run view', 'issue list', 'issue view', 'repo view', 'auth status']),
+  kubectl: new Set(['get', 'describe', 'logs', 'top', 'version']),
+  docker: new Set(['ps', 'images', 'logs', 'inspect', 'version']),
+}
+const FLAG_WITH_VALUE = /^(-C|-n|-R|--namespace|--context|--repo|--git-dir|--work-tree)$/
+
+/** True when every part of a shell command only reads: such a failure is a probe. */
+function isProbe(command: string): boolean {
+  if (command === '' || TEST_RE.test(command)) return false
+  // Anything still redirected after `2>&1` and `>/dev/null` are taken out writes a file.
+  if (command.replace(/\d?>&\d|\d?>>?\s*\/dev\/null/g, '').includes('>')) return false
+  const parts = command.split(/&&|\|\||[;|\n]/).map(x => x.trim()).filter(x => x !== '')
+  if (parts.length === 0) return false
+  return parts.every(part => {
+    const words = part.replace(/^(\w+=\S*\s+)+/, '').split(/\s+/)
+    const head = words[0] ?? ''
+    if (head === 'cd' || READ_ONLY.has(head)) return true
+    const subs = READ_ONLY_SUB[head]
+    if (subs === undefined) return false
+    const rest = words.slice(1)
+    while (rest.length > 0 && (rest[0] ?? '').startsWith('-')) rest.splice(0, FLAG_WITH_VALUE.test(rest[0] ?? '') ? 2 : 1)
+    return subs.has(rest[0] ?? '') || subs.has(`${rest[0] ?? ''} ${rest[1] ?? ''}`)
+  })
+}
+
+/** Open or stuck: not closed yet. */
+const isLive = (x: ErrorItem): boolean => x.status === 'open' || x.status === 'stuck'
 
 const ghLastRun = new Map<string, number>()
 
@@ -105,28 +160,80 @@ function fixPrompt(list: ErrorItem[]): string {
   const rows = list.map((x, i) => {
     const head = `${i + 1}. ${x.tool}${x.isCheck ? ' (check)' : ''}${x.summary !== '' ? ` · ${x.summary}` : ''}`
     const cmd = x.command !== null ? `\n   command: ${clip(x.command, 300)}` : ''
-    return `${head}${cmd}\n   error: ${clip(x.detail, 600)}`
+    return `${head}\n   id: ${x.id}${cmd}\n   error: ${clip(x.detail, 600)}`
   })
   return [
     `Resolve ${list.length === 1 ? 'this error' : `these ${list.length} errors`} from the work tracker.`,
-    'For each one: find the cause, fix it, then run the same command or check again to prove it passes.',
-    'If one no longer matters (a probe, or already solved another way), say so in one line and change nothing for it.',
+    'For each one: find the cause, fix it, then run the same command or check again to prove it passes. A passing re-run closes it by itself.',
+    `When no re-run can prove it, close it with the tool ${RESOLVE_TOOL} (id, outcome, note): outcome fixed, not_relevant (a probe, or already solved another way: change nothing for it) or cannot_fix (it needs the user). A failed check closes only on a passing re-run.`,
+    'Every error below must end closed one of these ways; one left open is not sent again and waits for the user.',
     'Do not commit, push or touch a shared database for this.',
     '',
     ...rows,
   ].join('\n')
 }
 
-/** Sends open errors to Claude as a prompt; `consent` names the press that asked. */
+/** How often each error id was sent, from $.store: it outlives a reload and a lost $.state. */
+async function readSent($: EngineInterface): Promise<Record<string, number>> {
+  const raw = await $.store.get(SENT_KEY).catch(() => undefined)
+  const out: Record<string, number> = {}
+  if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (typeof v === 'number') out[k] = v
+  }
+  return out
+}
+
+/** The higher of the two counts: what $.state holds and what $.store holds. */
+const attemptsOf = (x: ErrorItem, sent: Record<string, number>): number => Math.max(x.fixAttempts, sent[x.id] ?? 0)
+
+/** Sends live errors to Claude as a prompt; `consent` names the press that asked, null is auto-fix. */
 async function sendFix($: EngineInterface, ids: string[] | null, consent: string | null): Promise<number> {
   const all = await read($, errors)
-  const list = all.filter(x => x.status === 'open' && (ids === null || ids.includes(x.id))).slice(-8)
+  const list = all.filter(x => isLive(x) && (ids === null || ids.includes(x.id))).slice(-8)
   if (list.length === 0) return 0
-  const sent = new Set(list.map(x => x.id))
-  await update($, errors, cur => cur.map(x => (sent.has(x.id) ? { ...x, fixAttempts: x.fixAttempts + 1 } : x)))
+  const picked = new Set(list.map(x => x.id))
+  const sent = await readSent($)
+  for (const x of list) sent[x.id] = attemptsOf(x, sent) + 1
+  const kept = Object.fromEntries(Object.entries(sent).slice(-MAX_SENT_KEPT))
+  // Counted in both places before the prompt goes out: a send that is not counted could repeat for ever.
+  await $.store.set(SENT_KEY, kept).catch(() => undefined)
+  await update($, errors, cur => cur.map(x => (picked.has(x.id) ? { ...x, fixAttempts: sent[x.id] ?? x.fixAttempts + 1 } : x)))
   const text = fixPrompt(list)
   void $.prompt.submit(consent !== null ? { text, consent } : { text }).catch(() => undefined)
   return list.length
+}
+
+/** Serves the resolve_error tool: Claude closes an error, or hands it to you. */
+async function resolveByClaude($: EngineInterface, input: Record<string, unknown>): Promise<string> {
+  const id = typeof input.id === 'string' ? input.id.trim() : ''
+  const outcome = typeof input.outcome === 'string' ? input.outcome : ''
+  const note = typeof input.note === 'string' && input.note.trim() !== '' ? clip(input.note, 200) : null
+  if (outcome !== 'fixed' && outcome !== 'not_relevant' && outcome !== 'cannot_fix') {
+    return 'Not closed: outcome must be fixed, not_relevant or cannot_fix.'
+  }
+  const live = (await read($, errors)).filter(isLive)
+  const hit = live.find(x => x.id === id) ?? (id.length >= 6 ? live.find(x => x.id.endsWith(id) || x.id.startsWith(id)) : undefined)
+  if (hit === undefined) return `Not closed: no open error has the id ${id === '' ? '(none given)' : id}. It may be closed already.`
+  if (outcome === 'fixed' && hit.isCheck) {
+    return `Not closed: this is a failed check. Run it again (${clip(hit.command ?? hit.summary, 120)}); it closes by itself when it passes.`
+  }
+  const patch: Pick<ErrorItem, 'status' | 'resolvedBy' | 'note'> =
+    outcome === 'fixed'
+      ? { status: 'resolved', resolvedBy: 'claude', note }
+      : outcome === 'not_relevant'
+        ? { status: 'dismissed', resolvedBy: 'claude', note }
+        : { status: 'stuck', resolvedBy: null, note }
+  await update($, errors, cur => cur.map(x => (x.id === hit.id ? { ...x, ...patch } : x)))
+  return outcome === 'cannot_fix' ? 'Left for the user, with your note. It is not sent again.' : 'Closed.'
+}
+
+/** Live errors sent as often as allowed and still failing stop being sent: they wait for you. */
+async function settleSent($: EngineInterface): Promise<number> {
+  const sent = await readSent($)
+  const over = (x: ErrorItem): boolean => x.status === 'open' && attemptsOf(x, sent) >= MAX_FIX_ATTEMPTS[x.kind]
+  const n = (await read($, errors)).filter(over).length
+  if (n > 0) await update($, errors, cur => cur.map(x => (over(x) ? { ...x, status: 'stuck' as const, fixAttempts: attemptsOf(x, sent) } : x)))
+  return n
 }
 
 const baseName = (p: string): string => p.slice(p.lastIndexOf('/') + 1) || p
@@ -311,6 +418,23 @@ export const register: Register = on => {
     await $.command.register({ name: 'board', description: 'Open the work board: tasks, errors, tokens and git' })
     await $.command.register({ name: 'fix-errors', description: 'Send the open errors of the work tracker to Claude to resolve' })
     await $.command.register({ name: 'autofix', description: 'Auto-fix open errors when a task ends: all, checks or off' })
+    await $.tool
+      .register({
+        name: 'resolve_error',
+        description:
+          'Close an error the work tracker sent you when no re-run can prove the fix. outcome: fixed, not_relevant (a probe, or solved another way) or cannot_fix (needs the user). A failed check closes only on a passing re-run.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: 'The id given with the error.' },
+            outcome: { type: 'string', enum: ['fixed', 'not_relevant', 'cannot_fix'] },
+            note: { type: 'string', description: 'One line: what fixed it, why it no longer matters, or what the user must do.' },
+          },
+          required: ['id', 'outcome', 'note'],
+        },
+        isDeferred: false,
+      })
+      .catch(() => undefined)
     void refreshRepos($, false).catch(() => undefined)
     // Open the board on every session start / reload; it waits if there is no room yet.
     void openBoard($)
@@ -383,6 +507,12 @@ export const register: Register = on => {
   })
 
   on('tool.call', async ($, e, next) => {
+    // The tracker's own tool: answered here, it changes only this mod's list of errors.
+    const toolName: string = e.tool
+    if (toolName === RESOLVE_TOOL || toolName === 'resolve_error') {
+      const message = await resolveByClaude($, e as unknown as Record<string, unknown>).catch(() => 'Not closed: the work tracker could not write its list.')
+      return { result: { message } }
+    }
     const taskId = await read($, currentTask).catch(() => null)
     const { summary, paths } = describeCall(e)
     const command = e.tool === 'Bash' && typeof e.command === 'string' ? e.command : ''
@@ -407,10 +537,14 @@ export const register: Register = on => {
 
     const r = await next(e)
 
-    const failed = r.isError === true
     const denied = typeof r.deny === 'string'
+    const output = typeof r.text === 'string' ? r.text : ''
+    // A check that exits 0 behind a pipe but reports failures has failed.
+    const isMasked = isCheck && !denied && r.isError !== true && MASKED_RE.test(command) && looksFailed(output)
+    const failed = r.isError === true || isMasked
+    const kind: ErrorKind = isCheck ? 'check' : e.tool === 'Bash' && isProbe(command) ? 'probe' : 'error'
     const ms = (await $.clock.now()) - startedAt
-    const errText = failed ? clip(typeof r.text === 'string' && r.text !== '' ? r.text : 'failed', 140) : denied ? clip(r.deny ?? 'denied', 140) : null
+    const errText = failed ? clip(isMasked ? output.slice(-400) : output !== '' ? output : 'failed', 140) : denied ? clip(r.deny ?? 'denied', 140) : null
     await patchTask($, taskId, t => ({
       ...t,
       steps: t.steps.map(s =>
@@ -429,24 +563,28 @@ export const register: Register = on => {
         tool: e.tool,
         summary,
         command: command !== '' ? clipBlock(command, 600) : null,
-        detail: clipBlock(typeof r.text === 'string' && r.text !== '' ? r.text : 'failed (no output)', 1500),
+        // A masked failure is at the end of the output; a real one starts with its cause.
+        detail: output === '' ? 'failed (no output)' : isMasked ? clipBlock(output.slice(-1500), 1500) : clipBlock(output, 1500),
+        kind,
         isCheck,
         isSubagent: e.agentId !== undefined,
         at: startedAt,
-        status: 'open',
-        resolvedBy: null,
+        // A probe is an answer Claude already read: kept for the record, closed, never sent.
+        status: kind === 'probe' ? 'dismissed' : 'open',
+        resolvedBy: kind === 'probe' ? 'probe' : null,
+        note: null,
         fixAttempts: 0,
       }
       // The same call failing again replaces its older entry: one row per cause.
       await update($, errors, cur => {
-        const old = cur.find(x => x.status === 'open' && x.key === key)
+        const old = cur.find(x => isLive(x) && x.key === key)
         return [...cur.filter(x => x !== old), { ...item, fixAttempts: old?.fixAttempts ?? 0 }].slice(-MAX_ERRORS)
       }).catch(() => undefined)
     } else if (!denied) {
       // The same command, check or file passing later is the fix.
       await update($, errors, cur =>
-        cur.some(x => x.status === 'open' && x.key === key)
-          ? cur.map(x => (x.status === 'open' && x.key === key ? { ...x, status: 'resolved' as const, resolvedBy: 'rerun' as const } : x))
+        cur.some(x => isLive(x) && x.key === key)
+          ? cur.map(x => (isLive(x) && x.key === key ? { ...x, status: 'resolved' as const, resolvedBy: 'rerun' as const } : x))
           : cur,
       ).catch(() => undefined)
     }
@@ -509,8 +647,12 @@ export const register: Register = on => {
       const mode = await read($, autoFix).catch(() => 'off' as AutoFix)
       const runs = await read($, autoRuns).catch(() => MAX_AUTO_RUNS)
       if (mode !== 'off' && !e.isAborted && e.reason !== 'refusal') {
+        // First close the loop on what was already sent: still failing after its last send, it waits for you.
+        const stuck = await settleSent($).catch(() => 0)
+        if (stuck > 0) $.ui.toast(`Auto-fix: ${stuck} error${stuck === 1 ? '' : 's'} still failing after the fix, left for you (see /board)`)
+        const sent = await readSent($)
         const due = (await read($, errors)).filter(
-          x => x.status === 'open' && x.fixAttempts < MAX_FIX_ATTEMPTS && (mode === 'all' || x.isCheck),
+          x => x.status === 'open' && attemptsOf(x, sent) < MAX_FIX_ATTEMPTS[x.kind] && (mode === 'all' || x.isCheck),
         )
         if (due.length > 0 && runs < MAX_AUTO_RUNS) {
           await update($, autoRuns, n => n + 1).catch(() => undefined)
@@ -541,8 +683,9 @@ export const register: Register = on => {
     const lastTask = (await read($, tasks)).slice(-1)[0]
     const errList = await read($, errors)
     const openErrs = errList.filter(x => x.status === 'open')
+    const stuckErrs = errList.filter(x => x.status === 'stuck')
     const fixedErrs = errList.filter(x => x.status === 'resolved').length
-    const newestErr = openErrs.slice(-1)[0]
+    const newestErr = (openErrs.length > 0 ? openErrs : stuckErrs).slice(-1)[0]
     const mode = await read($, autoFix)
 
     const isWide = e.props.bodyColumns >= 72
@@ -588,7 +731,7 @@ export const register: Register = on => {
       ),
       line(
         'w3',
-        openErrs.length === 0 ? (
+        openErrs.length === 0 && stuckErrs.length === 0 ? (
           <Text size="footnote" tabular wrap="truncate-end" maxLines={1}>
             <Text color="success">{'no open errors'}</Text>
             {fixedErrs > 0 ? <Text dimColor>{` · ${fixedErrs} resolved`}</Text> : null}
@@ -603,7 +746,12 @@ export const register: Register = on => {
                 void openBoard($)
               }}
             >
-              <Text size="footnote" color="error" weight="semibold">{`✗ ${openErrs.length} open error${openErrs.length === 1 ? '' : 's'}`}</Text>
+              {openErrs.length > 0 ? (
+                <Text size="footnote" color="error" weight="semibold">{`✗ ${openErrs.length} open error${openErrs.length === 1 ? '' : 's'}`}</Text>
+              ) : null}
+              {stuckErrs.length > 0 ? (
+                <Text size="footnote" color="warning" weight="semibold">{`${openErrs.length > 0 ? ' · ' : ''}⚠ ${stuckErrs.length} need${stuckErrs.length === 1 ? 's' : ''} you`}</Text>
+              ) : null}
               <Text size="footnote" dimColor wrap="truncate-end" maxLines={1}>
                 {newestErr !== undefined ? ` · ${newestErr.tool}${newestErr.isCheck ? ' (check)' : ''} ${clip(newestErr.summary, 24)}` : ''}
               </Text>
@@ -714,8 +862,10 @@ export const register: Register = on => {
     const errList = await read($, errors)
     const openId = await read($, openError)
     const mode = await read($, autoFix)
-    const openErrs = errList.filter(x => x.status === 'open').reverse()
-    const closedErrs = errList.filter(x => x.status !== 'open').reverse().slice(0, 6)
+    const openErrs = errList.filter(isLive).reverse()
+    const openCount = errList.filter(x => x.status === 'open').length
+    const stuckCount = openErrs.length - openCount
+    const closedErrs = errList.filter(x => !isLive(x)).reverse().slice(0, 6)
 
     const newestFirst = [...list].reverse()
     const sel = list.find(t => t.id === pick) ?? newestFirst[0] ?? null
@@ -748,8 +898,8 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {header('Workflow', `${list.length} tasks · ✓${done} ✗${bad}`)}
         <Box flexDirection="row" alignItems="center" gap="sm">
-          <Text size="caption" color={openErrs.length > 0 ? 'error' : 'success'}>
-            {openErrs.length > 0 ? `ERRORS · ${openErrs.length} OPEN` : 'ERRORS · NONE OPEN'}
+          <Text size="caption" color={openCount > 0 ? 'error' : stuckCount > 0 ? 'warning' : 'success'}>
+            {`ERRORS · ${openCount > 0 ? `${openCount} OPEN` : 'NONE OPEN'}${stuckCount > 0 ? ` · ${stuckCount} NEED YOU` : ''}`}
           </Text>
           <Box flexGrow={1} />
           {openErrs.length > 0 ? (
@@ -758,30 +908,42 @@ export const register: Register = on => {
           <Button key="err-auto" label={AUTO_LABEL[mode]} plain dimColor onPress={() => update($, autoFix, m => AUTO_NEXT[m])} />
         </Box>
         {[...openErrs, ...closedErrs].map(x => {
-          const isOpen = x.status === 'open'
+          const isOpen = isLive(x)
+          const isStuck = x.status === 'stuck'
           const isShown = openId === x.id
           const from = list.find(t => t.id === x.taskId)
           return (
             <Box key={`err-${x.id}`} flexDirection="column">
               <Button key={`err-row-${x.id}`} plain onPress={() => update($, openError, v => (v === x.id ? null : x.id))}>
-                <Text size="footnote" color={isOpen ? 'error' : x.status === 'resolved' ? 'success' : 'inactive'}>
-                  {isOpen ? '✗ ' : x.status === 'resolved' ? '✓ ' : '– '}
+                <Text size="footnote" color={isStuck ? 'warning' : isOpen ? 'error' : x.status === 'resolved' ? 'success' : 'inactive'}>
+                  {isStuck ? '⚠ ' : isOpen ? '✗ ' : x.status === 'resolved' ? '✓ ' : '– '}
                 </Text>
                 <Text size="footnote" weight={isShown ? 'semibold' : 'regular'} dimColor={!isOpen} wrap="truncate-end" maxLines={1}>
                   {`${x.isSubagent ? '↳ ' : ''}${x.tool}${x.isCheck ? ' check' : ''}${x.summary !== '' ? ` · ${clip(x.summary, 40)}` : ''}`}
                 </Text>
                 <Text size="caption" dimColor>
-                  {isOpen ? (x.fixAttempts > 0 ? ` · sent ${x.fixAttempts}×` : '') : x.resolvedBy === 'rerun' ? ' · passed on re-run' : ' · dismissed'}
+                  {isStuck
+                    ? ` · needs you${x.fixAttempts > 0 ? ` · sent ${x.fixAttempts}×` : ''}`
+                    : isOpen
+                      ? x.fixAttempts > 0 ? ` · sent ${x.fixAttempts}×` : ''
+                      : x.resolvedBy === 'rerun'
+                        ? ' · passed on re-run'
+                        : x.resolvedBy === 'probe'
+                          ? ' · probe, not sent'
+                          : x.resolvedBy === 'claude'
+                            ? x.status === 'resolved' ? ' · fixed by Claude' : ' · closed by Claude'
+                            : ' · dismissed'}
                 </Text>
               </Button>
               {isShown ? (
-                <Box flexDirection="column" borderStyle="round" borderColor={isOpen ? 'error' : 'subtle'} paddingX={1}>
+                <Box flexDirection="column" borderStyle="round" borderColor={isStuck ? 'warning' : isOpen ? 'error' : 'subtle'} paddingX={1}>
                   {from !== undefined ? <Text size="caption" dimColor wrap="truncate-end" maxLines={1}>{`Task: ${from.prompt}`}</Text> : null}
                   {x.command !== null ? (
                     <Text size="caption" mono wrap="wrap" maxLines={6}>{`$ ${x.command}`}</Text>
                   ) : null}
                   <Text size="caption" dimColor>Cause</Text>
                   <Text size="caption" mono color={isOpen ? 'error' : 'inactive'} wrap="wrap" maxLines={18}>{x.detail}</Text>
+                  {x.note !== null ? <Text size="caption" wrap="wrap" maxLines={4}>{`Claude: ${x.note}`}</Text> : null}
                   {isOpen ? (
                     <Box flexDirection="row" gap="sm">
                       <Button key={`err-fix-${x.id}`} label="Fix this" plain onPress={() => void sendFix($, [x.id], 'Pressed Fix this on the work board')} />
@@ -791,7 +953,7 @@ export const register: Register = on => {
                         plain
                         dimColor
                         onPress={() =>
-                          update($, errors, cur => cur.map(y => (y.id === x.id ? { ...y, status: 'dismissed' as const, resolvedBy: 'user' as const } : y)))
+                          update($, errors, cur => cur.map(y => (y.id === x.id ? { ...y, status: 'dismissed' as const, resolvedBy: 'user' as const, note: null } : y)))
                         }
                       />
                     </Box>

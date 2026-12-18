@@ -49,4 +49,21 @@ for c in evals/*/; do [ -d "$c" ] || continue; case "$c" in evals/results/) cont
   [ -f "$c/prompt.md" ] && ls "$c"/graders/*.md >/dev/null 2>&1 || bad "eval case $c needs prompt.md and graders/*.md"
   grep -rqs '^TODO' "$c" && bad "eval case $c still has a TODO"
 done
+# 11 the model hook gives the model of references/models.md for sample launches (needs node or bun; skipped without)
+if command -v node >/dev/null 2>&1 || command -v bun >/dev/null 2>&1; then
+  tmp="$(mktemp -d)"; printf 'repos:\n  backend: ./be\n' > "$tmp/AGENTS.md"
+  hm() { got="$(printf '{"tool_name":"Agent","permission_mode":"default","tool_input":{"subagent_type":"%s","prompt":"%s"%s}}' "$1" "$2" "$3" | CLAUDE_PROJECT_DIR="$tmp" bash hooks/agent-model.sh --explain)"
+    case "$got" in *"$4"*) ;; *) bad "model hook: $1 '$2' gave $got, wanted $4";; esac; }
+  hm arnfar-workflow:backend  'CRUD slice that copies suppliers'                 ''                  '"action":"set","agent":"backend","stage":"coding","given":null,"model":"sonnet"'
+  hm arnfar-workflow:backend  'approve a claim, permission check and a row lock' ''                  '"model":"opus","effort":"high"'
+  hm arnfar-workflow:backend  'model: opus (migration on a filled table)'        ',"model":"sonnet"' '"action":"raise"'
+  hm arnfar-workflow:backend  'CRUD slice'                                       ',"model":"opus"'   '"action":"keep"'
+  hm arnfar-workflow:designer 'list and form page that copies suppliers'         ''                  '"model":"opus","effort":null'
+  hm arnfar-workflow:contract 'consumed by two other services'                   ''                  '"model":"fable"'
+  hm general-purpose          'read skills/review-standards/modes/code.md'       ',"model":"sonnet"' '"action":"raise","agent":"review"'
+  hm Explore                  'find where X is'                                  ''                  'null'
+  printf 'repos:\n  backend: ./be\nmodels: { coding: inherit }\n' > "$tmp/AGENTS.md"
+  hm arnfar-workflow:frontend 'list page'                                        ''                  '"action":"keep"'
+  rm -rf "$tmp"
+fi
 [ $fail = 0 ] && echo "OK: plugin checks passed ($(ls skills | wc -l | tr -d ' ') skills)"; exit $fail

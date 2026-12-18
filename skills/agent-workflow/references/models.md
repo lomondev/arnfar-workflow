@@ -49,3 +49,21 @@ for example `model: opus (migration on a filled table)` or `model: sonnet (CRUD 
 When you launch the agent, pass the first word of that line as the `model` argument (nothing for `inherit`), and `effort: high` where §2 says so. Plan review (`/review-standards plan`, check 13) fails a coding or handoff task without a `model:` line, a model outside this list, and a task whose `review: yes` reason is in the right-hand column but whose model is `sonnet` with no reason given.
 
 Hosts other than Claude Code use their own model names: map `sonnet` to the host's standard coding model, `opus` to its strongest general model and `fable` to its strongest reasoning model, or pass none when the host cannot choose per agent (the tool-mapping file of the host says which).
+
+## 4. The hook that enforces it (Claude Code)
+
+`hooks/agent-model.mjs` runs before every sub-agent launch, so the model does not depend on you remembering §3. It acts only on this plugin's agents (`arnfar-workflow:<name>`) and on a `/review-standards` reviewer (a launch whose prompt names `review-standards/modes/handoff.md`, `code.md` or `ux.md`). Everything else, Arnfar platform mode and a stage set to `inherit` pass untouched.
+
+| The launch has | The hook does |
+|---|---|
+| no `model`, and `models.<stage>` names a model | sets that model |
+| no `model`, and the prompt carries the task's `model:` line | sets the model of that line, plus `effort: high` for `opus` or `fable` on a coding task |
+| no `model` and no `model:` line (work with no plan) | sets the left column of §2, or the right column when the prompt has one of its words (money, permission, tenant, lock, a filled table, events, ...), and says which word |
+| a `model` below that choice (a review on `sonnet`, a `model: opus` task launched on `sonnet`) | raises it |
+| a `model` equal or above | nothing: it never lowers a model, so the step up after a failed round stays |
+
+How the change reaches the launch depends on the permission mode:
+- default, accept edits, plan, bypass: the launch is rewritten in place and a one-line note says so (`arnfar-workflow: backend agent set to opus (effort high): ...`).
+- auto mode (a classifier reviews each call, and refuses one whose input changed after its review): the hook refuses the launch and names the arguments. Launch the same agent again with exactly those arguments; do not ask the user and do not change the prompt.
+
+So paste the task into the prompt with its `model:` line, as §3 says: the hook reads that line first, and the word match is only for work with no plan. The match errs upward (a task that only mentions money runs on `opus`); to run one lower, the task's own `model:` line decides, or `models:` in `AGENTS.md`. The hook needs `node` or `bun`; with neither it does nothing and §3 is the only rule. Codex and Cursor do not run it.

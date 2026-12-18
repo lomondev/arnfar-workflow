@@ -51,6 +51,12 @@ export type Task = {
   paths: string[]
 }
 
+/**
+ * What a failure is: a failed test / typecheck / lint run, a read-only look
+ * that came back non-zero (closed by itself, never sent), or anything else.
+ */
+export type ErrorKind = 'check' | 'probe' | 'error'
+
 /** One failed tool call, kept with enough detail to see the cause and fix it. */
 export type ErrorItem = {
   id: string
@@ -61,11 +67,15 @@ export type ErrorItem = {
   summary: string
   command: string | null
   detail: string
+  kind: ErrorKind
   isCheck: boolean
   isSubagent: boolean
   at: number
-  status: 'open' | 'resolved' | 'dismissed'
-  resolvedBy: 'rerun' | 'user' | null
+  /** stuck: sent as often as allowed, or Claude said it cannot fix it. It waits for you. */
+  status: 'open' | 'resolved' | 'dismissed' | 'stuck'
+  resolvedBy: 'rerun' | 'user' | 'claude' | 'probe' | null
+  /** What Claude said when it closed the error or gave up on it. */
+  note: string | null
   fixAttempts: number
 }
 

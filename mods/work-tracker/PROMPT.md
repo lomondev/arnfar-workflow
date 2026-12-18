@@ -80,3 +80,12 @@ Claude-native and quiet: theme color keys only (`claude` accent for running and 
 - Fix = `$.prompt.submit({ text, consent })` with the command and cause of up to 8 open errors, asking Claude to find the cause, fix it and re-run the same command.
 - Auto-fix runs in `turn.complete` of the main loop, never after a stopped or refused turn: open errors with `fixAttempts < 2` (only checks in `checks` mode), at most 3 auto turns in a row; a `prompt.submit` whose origin is not a plugin resets the count.
 - Commands `/fix-errors` and `/autofix [all|checks|off]`.
+
+## Detect, fix and resolve by itself (0.3.0)
+
+- `ErrorItem` gains `kind: 'check' | 'probe' | 'error'`, `note`, status `stuck` and `resolvedBy: 'claude' | 'probe'`; the atom's shape is `errors-2`.
+- Detect: a Bash command whose every part only reads (`ls`, `cat`, `grep`, `git status|log|diff|rev-parse`, `gh pr list|view`, `kubectl get`, no redirect into a file) is a **probe**: stored `dismissed` / `probe`, never sent. A check that exits 0 behind `| tail`, `| head`, `| tee`, `|| true` or `; echo` but whose output has a failure line (`error TS…`, `FAIL`, `panic:`, a traceback) or a count above zero (`3 fail`, `2 errors`) is a failed check; `0 fail` is not.
+- Fix: per kind, check 2 sends, error 1, probe 0. The count is kept twice: `fixAttempts` in `$.state` and `sent` (id → count, last 200) in `$.store`; the higher one counts. Write both before `$.prompt.submit`.
+- Resolve: `$.tool.register({ name: 'resolve_error', isDeferred: false })`, answered inside the `tool.call` hook (so no permission prompt) with `{ result: { message } }`. `fixed` on a check is refused with "run it again"; `not_relevant` → `dismissed`; `cannot_fix` → `stuck` with the note. The fix prompt gives each error's `id` and names the tool.
+- At `turn.complete`, before sending: an open error whose count reached its limit becomes `stuck` (toast, amber on band and board, `ERRORS · NONE OPEN · 1 NEED YOU`). A passing re-run closes a stuck error too.
+- Pitfall: `$.store` has no bottom under `claude plugin test`; stub `store.get` and `store.set` in a test that needs it, and never let a failed store call stop a send (`.catch`).

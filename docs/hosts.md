@@ -21,6 +21,8 @@ Commands and agents are not declared by the Codex or Cursor manifests we read, s
 | Codex | same file as Claude (`claude-codex-hooks.json` in ponytail) | `CLAUDE_PLUGIN_ROOT` in the hook command; `PLUGIN_DATA` marks Codex | `{"hookSpecificOutput":{...,"additionalContext":...}}` | read |
 | Cursor | `{"version":1,"hooks":{"sessionStart":[{"command":"./hooks/..."}]}}` (relative path) | `CURSOR_PLUGIN_ROOT`; `CURSOR_VERSION` marks Cursor and is also set when Cursor runs a Claude-format hook | `{"additional_context":...}` only | read |
 
+A second Claude Code hook, `PreToolUse` on `Agent|Task` (`hooks/agent-model.sh` runs `agent-model.mjs` on node or bun), sets the model of each sub-agent launch (`agent-workflow/references/models.md` §4). Run on 2026-12-18 with `claude -p --plugin-dir`, Claude Code 2.1.348: in `default` mode `updatedInput` (the whole input, no `permissionDecision`) rewrote the launch and the designer agent ran on opus; in `auto` mode a changed input is refused by the classifier, so there the hook answers `permissionDecision: deny` with the arguments to pass, and the second launch ran on opus. Codex and Cursor: not wired, not run.
+
 Emitting both `additional_context` and `hookSpecificOutput` injects twice on hosts that read both, so `session-start.sh` detects the host and prints one shape. Detection order: Cursor (`CURSOR_VERSION`), Codex (`PLUGIN_DATA`), otherwise Claude. The script injects the full rule only when `${CLAUDE_PROJECT_DIR:-$PWD}/AGENTS.md` (or `CLAUDE.md`) has a `repos:` line; elsewhere it prints a one-line notice (Claude Code sets `CLAUDE_PROJECT_DIR`; Cursor and Codex are assumed to start hooks in the workspace, unverified).
 
 ## Sub-agents
