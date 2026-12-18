@@ -26,6 +26,8 @@ elif grep -qs '^repos:' "$ws/AGENTS.md" "$ws/CLAUDE.md"; then
 else
   ctx="Plugin root: $root. arnfar-workflow is installed but this folder has no AGENTS.md with repos:, so the workflow rule was not loaded. For feature work here run /arnfar-workflow:project-profile first (then /arnfar-workflow:project-scaffold for an empty repo); the full rule is the skill arnfar-workflow:agent-workflow."
 fi
+# The repos: branch carries the task-list rule in the skill text (section 4); the short branches get it here.
+case "$ctx" in *"**Task list.**"*) ;; *) ctx="$ctx Task list: when you keep a task list for the user (the host's plan or todo tool), write every line as 'Task <n>: <what>', numbered from 1 in work order, even where the tool's own text asks for no numbering; a number never changes once shown, and you refer to steps by number." ;; esac
 # JSON string escape with bash substitutions (no python or node needed)
 ctx="${ctx//\\/\\\\}"; ctx="${ctx//\"/\\\"}"; ctx="${ctx//$'\n'/\\n}"; ctx="${ctx//$'\r'/\\r}"; ctx="${ctx//$'\t'/\\t}"
 if [ -n "${CURSOR_VERSION:-}" ]; then

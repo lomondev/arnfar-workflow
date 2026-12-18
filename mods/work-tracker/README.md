@@ -5,6 +5,7 @@ A Claude Code mod that tracks your work while Claude runs:
 - **Band above the prompt**, 3 columns: Workflow (task status, tasks done/failed, checks pass/fail, errors), Tokens (total, output, cache, cost, context bar), Git (branch, changed files, ahead/behind, open PRs).
 - **Work board pane** (`/board`), 3 columns: every task with clickable step-by-step detail, tokens and problems per task, and git branches of every repo the work touched (merged or not, PR state).
 
+- **Numbered tasks and a timeline.** Claude's own task list (the desktop app's plan, `TodoWrite`, or `TaskCreate` / `TaskUpdate`) is recorded line by line. The board shows `Timeline · Task 5 of 8`, a progress bar, and one row per checkpoint: the time it started, `Task <n>: <what>`, and how long it took (`10:42 ✓ Task 3: Tidy the KPI cards · 2m10s`). The band shows `Task 5/8: <what>` while it runs. The number is the line's place in the list, whether or not Claude wrote one.
 - **Errors detected by themselves.** Every failed tool call is kept with its command and output, and sorted into one of three kinds:
   - *check*: a failed test / typecheck / lint run. Also caught when a pipe hides the exit code (`bun test | tail -5` exits 0 while the output says `3 fail`).
   - *probe*: a read-only look that came back non-zero (`git status` outside a repo, `ls` on a missing folder). Kept for the record, closed at once, never sent.

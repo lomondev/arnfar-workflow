@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { AutoFix, BranchInfo, ErrorItem, ErrorKind, Pr, RepoInfo, Stats, Step, Task, TaskStatus } from '../types'
+import type { AutoFix, BranchInfo, Checkpoint, ErrorItem, ErrorKind, Pr, RepoInfo, Stats, Step, Task, TaskStatus } from '../types'
 
 const EMPTY: Stats = {
   branch: null,
@@ -49,6 +49,8 @@ const errors = atom({ plugin: 'work-tracker', key: 'errors' } as const, [] as Er
 const openError = atom({ plugin: 'work-tracker', key: 'openError' } as const, null as string | null)
 const autoFix = atom({ plugin: 'work-tracker', key: 'autoFix' } as const, 'all' as AutoFix)
 const autoRuns = atom({ plugin: 'work-tracker', key: 'autoRuns' } as const, 0)
+const checkpoints = atom({ plugin: 'work-tracker', key: 'checkpoints' } as const, [] as Checkpoint[], { shape: 'checkpoints-1' })
+const MAX_CHECKPOINTS = 40
 
 const AUTO_LABEL: Record<AutoFix, string> = { all: 'Auto-fix: all', checks: 'Auto-fix: checks', off: 'Auto-fix: off' }
 const AUTO_NEXT: Record<AutoFix, AutoFix> = { all: 'checks', checks: 'off', off: 'all' }
@@ -118,6 +120,86 @@ function isProbe(command: string): boolean {
     while (rest.length > 0 && (rest[0] ?? '').startsWith('-')) rest.splice(0, FLAG_WITH_VALUE.test(rest[0] ?? '') ? 2 : 1)
     return subs.has(rest[0] ?? '') || subs.has(`${rest[0] ?? ''} ${rest[1] ?? ''}`)
   })
+}
+
+// ── Checkpoints: Claude's own task list, numbered and timed ─────────────────
+/** The desktop app's plan tool, under whatever server name it is listed. */
+const PLAN_TOOL_RE = /(^|__)update_plan$/
+/** `Task 3: Tidy the cards` → `Tidy the cards`: the number is the tracker's, from the line's place. */
+const stripTaskNo = (x: string): string => x.replace(/^\s*task\s*#?\d+\s*[:.·–-]\s*/i, '').trim()
+
+const toCheckpointStatus = (x: unknown): Checkpoint['status'] => (x === 'completed' || x === 'done' ? 'done' : x === 'in_progress' || x === 'running' ? 'running' : 'pending')
+
+/** Moves a checkpoint to a status and stamps the clock: start once, end once. */
+function stamp(c: Checkpoint, status: Checkpoint['status'], now: number): Checkpoint {
+  if (status === 'running') return { ...c, status, startedAt: c.startedAt ?? now, endedAt: null }
+  if (status === 'done') return { ...c, status, startedAt: c.startedAt ?? now, endedAt: c.endedAt ?? now }
+  return { ...c, status, startedAt: null, endedAt: null }
+}
+
+/** A whole new list: a line that was there before (same id or same text) keeps its times. */
+function reconcile(old: Checkpoint[], items: { content: string; status: unknown; key?: string }[], now: number, closesAtTurnEnd: boolean): Checkpoint[] {
+  return items.slice(0, MAX_CHECKPOINTS).map((it, i) => {
+    const text = clip(stripTaskNo(it.content), 120)
+    const prev = old.find(c => (it.key !== undefined && it.key !== '' && c.key === it.key) || c.text === text)
+    const base: Checkpoint = { n: i + 1, key: it.key ?? prev?.key ?? '', text, status: prev?.status ?? 'pending', startedAt: prev?.startedAt ?? null, endedAt: prev?.endedAt ?? null, closesAtTurnEnd }
+    return stamp(base, toCheckpointStatus(it.status), now)
+  })
+}
+
+/** What a call of a task-list tool does to the checkpoints, or null when it is not one. */
+function planChange(tool: string, input: Record<string, unknown>, result: unknown, now: number): ((cur: Checkpoint[]) => Checkpoint[]) | null {
+  const rows = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => x !== null && typeof x === 'object') : [])
+  const text = (v: unknown): string => (typeof v === 'string' ? v : '')
+  if (PLAN_TOOL_RE.test(tool)) {
+    const items = rows(input.items)
+    if (items.length > 0) return cur => reconcile(cur, items.map(x => ({ content: text(x.content), status: x.status })), now, true)
+    const done = Array.isArray(input.done) ? input.done.filter((x): x is number => typeof x === 'number') : []
+    const start = typeof input.start === 'number' ? input.start : null
+    if (input.advance === true) {
+      return cur => {
+        const at = cur.findIndex(c => c.status === 'running')
+        const next = cur.findIndex((c, i) => i > at && c.status === 'pending')
+        return cur.map((c, i) => (i === at ? stamp(c, 'done', now) : i === next ? stamp(c, 'running', now) : c))
+      }
+    }
+    if (done.length > 0 || start !== null) {
+      return cur => cur.map(c => (done.includes(c.n) ? stamp(c, 'done', now) : c.n === start ? stamp(c, 'running', now) : c))
+    }
+    return null
+  }
+  if (tool === 'TodoWrite') {
+    const todos = rows(input.todos)
+    return cur => reconcile(cur, todos.map(x => ({ content: text(x.content), status: x.status })), now, false)
+  }
+  if (tool === 'TaskCreate') {
+    const task = result !== null && typeof result === 'object' ? (result as { task?: { id?: unknown } }).task : undefined
+    const key = task !== undefined && (typeof task.id === 'string' || typeof task.id === 'number') ? String(task.id) : ''
+    const subject = clip(stripTaskNo(text(input.subject)), 120)
+    if (subject === '') return null
+    return cur =>
+      [...cur, { n: cur.length + 1, key, text: subject, status: 'pending' as const, startedAt: null, endedAt: null, closesAtTurnEnd: false }].slice(-MAX_CHECKPOINTS).map((c, i) => ({ ...c, n: i + 1 }))
+  }
+  if (tool === 'TaskUpdate') {
+    const key = text(input.taskId)
+    if (key === '') return null
+    return cur =>
+      cur
+        .filter(c => !(c.key === key && input.status === 'deleted'))
+        .map((c, i) => {
+          if (c.key !== key) return { ...c, n: i + 1 }
+          const renamed = text(input.subject) !== '' ? { ...c, text: clip(stripTaskNo(text(input.subject)), 120) } : c
+          return { ...(typeof input.status === 'string' ? stamp(renamed, toCheckpointStatus(input.status), now) : renamed), n: i + 1 }
+        })
+  }
+  return null
+}
+
+/** `10:42` in the machine's own time zone. */
+const fmtClock = (ms: number | null): string => {
+  if (ms === null) return '--:--'
+  const d = new Date(ms)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
 /** Open or stuck: not closed yet. */
@@ -478,6 +560,7 @@ export const register: Register = on => {
     await update($, stats, s => ({ ...EMPTY, branch: s.branch, dirty: s.dirty })).catch(() => undefined)
     await update($, tasks, () => []).catch(() => undefined)
     await update($, errors, () => []).catch(() => undefined)
+    await update($, checkpoints, () => []).catch(() => undefined)
     await update($, openError, () => null).catch(() => undefined)
     await update($, autoRuns, () => 0).catch(() => undefined)
     await update($, selected, () => null).catch(() => undefined)
@@ -539,6 +622,11 @@ export const register: Register = on => {
 
     const denied = typeof r.deny === 'string'
     const output = typeof r.text === 'string' ? r.text : ''
+    // A call of the task list itself: number its lines and stamp the clock on the one that moved.
+    if (!denied && r.isError !== true && e.agentId === undefined) {
+      const change = planChange(toolName, e as unknown as Record<string, unknown>, r.result, startedAt)
+      if (change !== null) await update($, checkpoints, change).catch(() => undefined)
+    }
     // A check that exits 0 behind a pipe but reports failures has failed.
     const isMasked = isCheck && !denied && r.isError !== true && MASKED_RE.test(command) && looksFailed(output)
     const failed = r.isError === true || isMasked
@@ -639,6 +727,13 @@ export const register: Register = on => {
           }
         : {}),
     }))
+    if (isMain && status === 'done') {
+      // The desktop app ticks the running line off when the turn ends normally: so does the timeline.
+      const now = await $.clock.now()
+      await update($, checkpoints, cur =>
+        cur.some(c => c.status === 'running' && c.closesAtTurnEnd) ? cur.map(c => (c.status === 'running' && c.closesAtTurnEnd ? stamp(c, 'done', now) : c)) : cur,
+      ).catch(() => undefined)
+    }
     if (isMain) {
       await refreshUsage($).catch(() => undefined)
       void refreshRepos($, false).catch(() => undefined)
@@ -687,6 +782,8 @@ export const register: Register = on => {
     const fixedErrs = errList.filter(x => x.status === 'resolved').length
     const newestErr = (openErrs.length > 0 ? openErrs : stuckErrs).slice(-1)[0]
     const mode = await read($, autoFix)
+    const points = await read($, checkpoints)
+    const nowPoint = points.find(c => c.status === 'running')
 
     const isWide = e.props.bodyColumns >= 72
     const line = (key: string, body: JSX.Element): JSX.Element => (
@@ -712,7 +809,14 @@ export const register: Register = on => {
         <Text wrap="truncate-end" maxLines={1}>
           <Text color={st.color}>{'● '}</Text>
           <Text weight="semibold" color={st.color}>{st.label}</Text>
-          <Text dimColor>{` ${s.task !== '' ? s.task : 'waiting'}`}</Text>
+          {nowPoint !== undefined ? (
+            <Text>
+              <Text weight="medium">{` Task ${nowPoint.n}/${points.length}`}</Text>
+              <Text dimColor>{`: ${nowPoint.text}`}</Text>
+            </Text>
+          ) : (
+            <Text dimColor>{` ${s.task !== '' ? s.task : 'waiting'}${points.length > 0 ? ` · ${points.filter(c => c.status === 'done').length}/${points.length} tasks` : ''}`}</Text>
+          )}
         </Text>,
       ),
       line(
@@ -862,6 +966,9 @@ export const register: Register = on => {
     const errList = await read($, errors)
     const openId = await read($, openError)
     const mode = await read($, autoFix)
+    const points = await read($, checkpoints)
+    const pointsDone = points.filter(c => c.status === 'done').length
+    const pointNow = points.find(c => c.status === 'running')
     const openErrs = errList.filter(isLive).reverse()
     const openCount = errList.filter(x => x.status === 'open').length
     const stuckCount = openErrs.length - openCount
@@ -963,7 +1070,28 @@ export const register: Register = on => {
             </Box>
           )
         })}
-        {section('Tasks')}
+        {points.length > 0 ? (
+          <Box flexDirection="column">
+            {section(`Timeline · ${pointNow !== undefined ? `Task ${pointNow.n} of ${points.length}` : `${pointsDone} of ${points.length} done`}`)}
+            <Text size="caption" mono tabular>
+              <Text color={pointsDone === points.length ? 'success' : 'claude'}>{bar(pointsDone, points.length, 16)}</Text>
+              <Text dimColor>{` ${pointsDone}/${points.length}`}</Text>
+            </Text>
+            {points.map(c => (
+              <Text key={`cp-${c.n}`} size="footnote" tabular wrap="truncate-end" maxLines={1}>
+                <Text size="caption" mono dimColor>{`${fmtClock(c.startedAt)} `}</Text>
+                <Text color={c.status === 'done' ? 'success' : c.status === 'running' ? 'claude' : 'inactive'}>
+                  {c.status === 'done' ? '✓ ' : c.status === 'running' ? '● ' : '○ '}
+                </Text>
+                <Text weight={c.status === 'running' ? 'semibold' : 'regular'} dimColor={c.status === 'pending'}>{`Task ${c.n}: ${c.text}`}</Text>
+                <Text size="caption" dimColor>
+                  {c.status === 'done' && c.startedAt !== null && c.endedAt !== null ? ` · ${fmtMs(c.endedAt - c.startedAt)}` : c.status === 'running' ? ' · running' : ''}
+                </Text>
+              </Text>
+            ))}
+          </Box>
+        ) : null}
+        {section('Prompts')}
         {newestFirst.length === 0 ? <Text dimColor>No tasks yet. Send a prompt to start.</Text> : null}
         {newestFirst.slice(0, 25).map(t => {
           const st = STATUS[t.status]

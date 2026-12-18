@@ -79,6 +79,23 @@ export type ErrorItem = {
   fixAttempts: number
 }
 
+/**
+ * One line of Claude's own task list (the plan it keeps while it works), numbered
+ * in order, with the time it started and ended: the timeline of the work.
+ */
+export type Checkpoint = {
+  /** 1-based place in the list: shown as `Task <n>`. */
+  n: number
+  /** The task id of a host whose list has ids (TaskCreate), else ''. */
+  key: string
+  text: string
+  status: 'pending' | 'running' | 'done'
+  startedAt: number | null
+  endedAt: number | null
+  /** True when the host ticks the running line off by itself as the turn ends. */
+  closesAtTurnEnd: boolean
+}
+
 /** Which open errors are sent back to Claude when a task ends. */
 export type AutoFix = 'off' | 'checks' | 'all'
 
@@ -122,6 +139,7 @@ declare module 'claude-code' {
       openError: string | null
       autoFix: AutoFix
       autoRuns: number
+      checkpoints: Shaped<Checkpoint[]>
     }
   }
 }

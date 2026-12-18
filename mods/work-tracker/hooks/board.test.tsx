@@ -252,3 +252,76 @@ test('an error the store already counted as sent is not sent again after the sta
   expect(prompts[0]).not.toContain('toolu_lost_1')
   expect((store.get('sent') as Record<string, number>).toolu_new_2).toBe(1)
 })
+
+test('the task list becomes numbered checkpoints with a timeline', async ($, on) => {
+  // 10:00:00 local time; every clock read moves one minute on.
+  let now = new Date(2026, 11, 18, 10, 0, 0).getTime() - 60_000
+  on('clock.now', () => ({ value: (now += 60_000) }))
+  on('session.cwd', () => ({ value: '/repo' }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000, percent: 10 }, rateLimits: [], cost: { usd: 0 } } }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  on('tool.call', () => ({ result: {} }))
+
+  await $.turn.start({ text: 'redesign the dashboard', turnId: 'c1' })
+  await $.tool.call({
+    tool: 'mcp__ccd_turn__update_plan',
+    items: [
+      { content: 'Task 1: Read the dashboard code', status: 'in_progress' },
+      { content: 'Reorder the page', status: 'pending' },
+      { content: 'Task 3: Run the checks', status: 'pending' },
+    ],
+    tool_use_id: 'u1',
+  })
+  await $.tool.call({ tool: 'mcp__ccd_turn__update_plan', advance: true, tool_use_id: 'u2' })
+
+  const ui = await $.ui.mount({ ...BOARD, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /Timeline · Task 2 of 3/i }))?.text).toMatch(/Task 2 of 3/i)
+  // The number comes from the line's place, with or without a number in the text.
+  expect((await ui.find({ type: 'Text', text: /^Task 1: Read the dashboard code$/ }))?.text).toBe('Task 1: Read the dashboard code')
+  expect((await ui.find({ type: 'Text', text: /^Task 2: Reorder the page$/ }))?.text).toBe('Task 2: Reorder the page')
+  expect((await ui.find({ type: 'Text', text: /^10:\d\d $/ }))?.text).toMatch(/^10:\d\d $/)
+  expect((await ui.find({ type: 'Text', text: /^--:-- $/ }))?.text).toBe('--:-- ')
+  expect((await ui.find({ type: 'Text', text: / · \dm\d\ds$| · \d+s$/ }))?.text).toMatch(/ · /)
+
+  // The turn ends normally: the running line is ticked off, as the app does.
+  await $.tool.call({ tool: 'mcp__ccd_turn__update_plan', advance: true, tool_use_id: 'u3' })
+  await $.turn.complete({ answer: '', durationMs: 10, isAborted: false, reason: 'answer', turnId: 'c1', usage: USAGE })
+  expect((await ui.find({ type: 'Text', text: /Timeline · 3 of 3 done/i }))?.text).toMatch(/3 of 3 done/i)
+  await ui.unmount()
+
+  const band = await $.ui.mount({
+    plugin: 'work-tracker',
+    component: 'AbovePrompt',
+    surface: 'desktop',
+    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 140, scroll: { offset: 0, bodyRows: 10 }, view: {} },
+  })
+  expect((await band.find({ type: 'Text', text: /3\/3 tasks/ }))?.text).toContain('3/3 tasks')
+  await band.unmount()
+})
+
+test('a TodoWrite list and TaskCreate / TaskUpdate calls feed the same timeline', async ($, on) => {
+  let now = 1_000
+  on('clock.now', () => ({ value: (now += 1000) }))
+  on('session.cwd', () => ({ value: '/repo' }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  let id = 0
+  on('tool.call', (_, e) => (e.tool === 'TaskCreate' ? { result: { task: { id: String(++id), subject: '' } } } : { result: {} }))
+
+  await $.turn.start({ text: 'work', turnId: 'd1' })
+  await $.tool.call({ tool: 'TodoWrite', todos: [{ content: 'Write the migration', status: 'completed', activeForm: 'Writing' }, { content: 'Run it', status: 'in_progress', activeForm: 'Running' }], tool_use_id: 'w1' })
+  const ui = await $.ui.mount({ ...BOARD, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /Timeline · Task 2 of 2/i }))?.text).toMatch(/Task 2 of 2/i)
+
+  await $.tool.call({ tool: 'TodoWrite', todos: [], tool_use_id: 'w2' })
+  await $.tool.call({ tool: 'TaskCreate', subject: 'Seed the data', description: 'x', tool_use_id: 'k1' })
+  await $.tool.call({ tool: 'TaskCreate', subject: 'Check the totals', description: 'x', tool_use_id: 'k2' })
+  await $.tool.call({ tool: 'TaskUpdate', taskId: '1', status: 'completed', tool_use_id: 'k3' })
+  await $.tool.call({ tool: 'TaskUpdate', taskId: '2', status: 'in_progress', tool_use_id: 'k4' })
+  expect((await ui.find({ type: 'Text', text: /Timeline · Task 2 of 2/i }))?.text).toMatch(/Task 2 of 2/i)
+  expect((await ui.find({ type: 'Text', text: /^Task 1: Seed the data$/ }))?.text).toBe('Task 1: Seed the data')
+  await ui.unmount()
+})

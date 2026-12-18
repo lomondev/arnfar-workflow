@@ -1,6 +1,6 @@
 {
   "name": "work-tracker",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Status band: branch, tokens, context, cost, current task, task done/failed, test pass/fail, errors detected, auto-fixed and closed by themselves",
   "types": "./types/index.d.ts",
   "author": {

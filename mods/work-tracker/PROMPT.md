@@ -89,3 +89,12 @@ Claude-native and quiet: theme color keys only (`claude` accent for running and 
 - Resolve: `$.tool.register({ name: 'resolve_error', isDeferred: false })`, answered inside the `tool.call` hook (so no permission prompt) with `{ result: { message } }`. `fixed` on a check is refused with "run it again"; `not_relevant` → `dismissed`; `cannot_fix` → `stuck` with the note. The fix prompt gives each error's `id` and names the tool.
 - At `turn.complete`, before sending: an open error whose count reached its limit becomes `stuck` (toast, amber on band and board, `ERRORS · NONE OPEN · 1 NEED YOU`). A passing re-run closes a stuck error too.
 - Pitfall: `$.store` has no bottom under `claude plugin test`; stub `store.get` and `store.set` in a test that needs it, and never let a failed store call stop a send (`.catch`).
+
+## Checkpoints and timeline (0.4.0)
+
+- State `checkpoints: Shaped<Checkpoint[]>` (max 40, shape `checkpoints-1`): `n` (1-based place), `key` (a TaskCreate id, else ''), `text` (a leading `Task 3:` stripped), status `pending | running | done`, `startedAt`, `endedAt`, `closesAtTurnEnd`.
+- Fed inside the `tool.call` hook, main loop only, after `next`, when the call did not fail: a tool whose name ends in `update_plan` (`items` replaces the list; `advance` closes the running line and starts the next pending one; `done: [n]` and `start: n` are 1-based), `TodoWrite` (`todos`), `TaskCreate` (id from `result.task.id`) and `TaskUpdate` (`taskId`, `status`, `subject`; `deleted` removes the line and renumbers).
+- A replaced list keeps the times of a line with the same id or the same text. `running` stamps `startedAt` once, `done` stamps `endedAt` once.
+- `turn.complete` on the main loop with status done: a running line that came from `update_plan` becomes done (the app ticks it off the same way).
+- Board, Workflow column, above the prompt list (now headed `Prompts`): `Timeline · Task n of N`, a bar, and one row per checkpoint `HH:MM ✓ Task n: text · duration`; `--:--` for a line not started. Band line 1: `Task n/N: text` while one runs, else the prompt and `d/N tasks`.
+- Test with a clock that moves a minute per read and `new Date(y, m, d, 10, 0)` as the base, so the local-time `10:` shows in any time zone.
