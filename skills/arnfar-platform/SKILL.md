@@ -47,29 +47,34 @@ Pick the lane first (`sdlc.md` §0), then use only the plugin steps that lane al
 |---|---|---|
 | **A. Read-only** | none; answer with `file:line` | plan commands, handoff files, review gates |
 | **B. Bounded change** (one repo, outcome stated, nothing consumed elsewhere, no domain trigger) | the light form of `/plan-be` or `/plan-fe` as the acceptance checklist: one task block in chat with 3 to 7 observable items and the exact checks; one writer (the session for a few edits, else one sub-agent); `/review-standards code` as the independent Opus review | plan files, `plan-contract`, `plan-design`, `handoff` review |
-| **C. High-risk or cross-repo** (domain trigger in `sdlc.md` §7, contract change, several repos, irreversible migration, open design) | `/plan-contract` (with designer when there is UI), then `/plan-be` and `/plan-fe` per repo as the explicit spec; the owner approves before any code; provider repo first; `/review-standards code` per repo | merging repos into one plan |
+| **C. High-risk or cross-repo** (domain trigger in `sdlc.md` §7, contract change, several repos, irreversible migration, open design) | `/plan-contract` (with designer when there is UI), then `/plan-be` (its `database` and backend tasks) and `/plan-fe` per repo as the explicit spec; the owner approves before any code; coding tasks launched by the parallel dispatch within §4's limits, provider repo first; `/review-standards code` per repo | merging repos into one plan |
 
 A lane B task that turns out to touch a contract or a §7 trigger stops that stage and moves to lane C; keep the evidence that still applies.
 
 ## 4. Where files go
 
-- **Handoff folder.** Everywhere this plugin says `docs/handoffs/<feature>/`, use `<workspace>/plans/<YYYY-MM-DD>-<feature>/` (same file names: `00-brief.md`, `01-design.md`, `02-contract.md`, `plan-*.md`, `03-be-done.md`, `04-fe-done.md`). Only `.md` is tracked there. Never write plans, handoffs or reviews into a repo.
+- **Handoff folder.** Everywhere this plugin says `docs/handoffs/<feature>/`, use `<workspace>/plans/<YYYY-MM-DD>-<feature>/` (same file names: `00-brief.md`, `01-design.md`, `02-contract.md`, `plan-*.md`, `03-db-done.md`, `03-be-done.md`, `04-fe-done.md`). Only `.md` is tracked there. Never write plans, handoffs or reviews into a repo.
 - **Checkout.** Work in the repo's own folder. `git -C <repo> status -sb` first, as its own step; if clean, `git switch -c <type>/<topic> origin/<base>`. If busy (someone's branch or changes), stop and ask. No worktree folders, no `isolation: "worktree"`.
-- **One writer per checkout.** Plugin tasks marked `Parallel` run in parallel only across different repos.
+- **Writers per checkout.** The parallel dispatch of `agent-workflow/references/parallel.md` runs in lane C only; lane B has one writer, who also writes a reversible migration the change needs (`database: in this task`). The cap is the number of concurrent workers `sdlc.md` §3.2 gives (2 today), never the plugin default. Before the first coding task, run `rg -n -F 'Writers split by folder: allowed' <workspace>/docs/platform/sdlc.md`:
+  - **A hit** (the owner's exact marker line): one checkout may have one writer in `backend/` (the `database` task, then the backend slices) and one in `frontend/` at the same time, the frontend building against the approved `02-contract.md`. Nothing writes outside those two folders while both run.
+  - **No hit**: the platform rule "one writer per checkout" holds. Run the graph in one checkout one task at a time (database, backend, then frontend), and in parallel only across different repos and for read-only work. Say once, when you show the plans, that same-repo parallel is off until the owner adds that line to `sdlc.md` §3.1. Never add it yourself.
+  - **Across repos, either way: provider before consumer.** A consumer repo's coding tasks get the provider's `plan-be-<provider repo> done` in `depends-on:` (each repo's backend plan is `plan-be-<repo>.md`, its ids `be-<repo>-N`), never the bare `plan-be done`, which would include the consumer's own plan; two repos run side by side only when neither consumes what the other changes.
+  - **Reviews.** A `review: yes` gate that runs while another agent writes in the same checkout is a task review over that task's files (Opus, no candidate id). The sign-off review of §6 and its candidate id are taken only after every writer of that checkout has stopped and the full checks have run.
+  - No worktree, one branch per repo.
 
 ## 5. Models
 
-`sdlc.md` §2 replaces `models:`:
-- Writer (`backend`, `frontend`, `mobile` agents): `sonnet` for routine work; `opus` with effort `high` for ledger, money, authorization, tenant isolation, irreversible migrations, a hard root cause or a failed Sonnet attempt.
+`sdlc.md` §2 replaces `models:` and wins over `agent-workflow/references/models.md`, whose table agrees with it and fills in the detail (which task counts as risky, the `model:` line of each task, one step up after a failed attempt):
+- Writer (`database`, `backend`, `frontend`, `mobile` agents): `sonnet` for routine work; `opus` with effort `high` for ledger, money, authorization, tenant isolation, irreversible migrations, a hard root cause or a failed Sonnet attempt. A `database` task with a migration on a table that already holds data is `opus`.
 - Plan and spec (`plan-*`, `designer`, `contract`): `opus`; `fable` for an open architecture or shared-contract design.
 - Review: `opus`, always (§6).
 - Lookups: the session itself, or `Explore` with `haiku` / `sonnet` and effort `low`.
 
-Pass `model` (and `effort` when it differs from the role default) on every Agent call. Never move a mandatory Opus stage to a smaller model: if Opus cannot run, the gate is `BLOCKED`.
+Pass `model` and `effort` on every Agent call, as `sdlc.md` §2 gives them: spec and plan work (`designer`, `contract`) `high`; routine code on `sonnet` `medium`; risky code on `opus` `high`; acceptance tests of money, payments, authorization or migrations on `opus` `high`, other tests on `sonnet` `medium`; review `high`. When `fable` is unavailable use `opus`; when `sonnet` is unavailable use `opus`. Never move a mandatory Opus stage to a smaller model: if Opus cannot run, the gate is `BLOCKED`.
 
 ## 6. Review is the platform's Opus review
 
-`/review-standards code` in Arnfar mode is the sign-off review of `sdlc.md` §3:
+`/review-standards code` in Arnfar mode is the sign-off review of `sdlc.md` §3 (a `review: yes` gate taken while another agent writes in the same checkout is only a task review: §4):
 - The reviewer is a fresh sub-agent on `model: "opus"`, effort `high`. It gets the repo, the base and the candidate id, the checklist or spec path, and the exact diff. It never gets the writer's summary or `Standards check`.
 - **Candidate id** = `git rev-parse --short=12 HEAD` + tracked-diff hash + untracked-files hash (the three commands in `sdlc.md` §3), joined with `+`. The review and the final checks name the same id.
 - Verdict line: `APPROVE`, `CHANGES-REQUIRED` or `BLOCKED`, with `file:line` findings. A bug fix needs `APPROVE` after the reviewer re-runs the reproduction.

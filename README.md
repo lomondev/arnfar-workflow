@@ -20,7 +20,7 @@ Test results and the facts each host setup rests on are in [`docs/hosts.md`](doc
 | Plan skills | `plan-fe`, `plan-be`, `plan-mobile`, `plan-contract`, `project-profile`, `project-scaffold`, `plan-design`, `team-status`, `review-standards` (they were slash commands; as skills the same files work on every host) |
 | Workflow rule | `agent-workflow`: routes requests to the plan skills, defines review gates and skill lookup. A SessionStart hook injects it into every session whose workspace has an `AGENTS.md` with `repos:` (one notice line elsewhere) |
 | Stack skills | `backend-*`, `frontend-*`, `nextjs-standard`, `tanstack-query`, `expo-app`, `zod-schema`, `zustand-store`, `structured-logging`, `github-flow`, `ponytail`, `ponytail-review` and others (36 skills in total) |
-| Sub-agents | `designer`, `contract`, `backend`, `frontend`, `mobile`. Bundled for Claude Code; for Codex and Cursor they are installed once with `tools/install-agents.sh` (see Install). Without them plans run with `Execution: inline` |
+| Sub-agents | `designer`, `contract`, `database`, `backend`, `frontend`, `mobile`, one per kind of file (who writes what: [`parallel.md`](skills/agent-workflow/references/parallel.md) §1). Bundled for Claude Code; for Codex and Cursor they are installed once with `tools/install-agents.sh` (see Install). Without them plans run with `Execution: inline` |
 | Tools | `tools/resolve-skill.sh` (finds a skill, nearest copy first), `tools/check-plugin.sh` (static checks), `tools/build-hosts.sh` (generates per-host agent files), `tools/install-agents.sh` (opt-in install of agents for Codex and Cursor), `tools/handoff-status.sh` (status of handoff files for `/team-status`) |
 | Mods | `mods/work-tracker`: a separate Claude Code plugin in the same marketplace (`work-tracker@arnfar`). Status band above the prompt and a `/board` pane: tasks and their steps, tokens per task, git branches and PRs. `PROMPT.md` beside it rebuilds it from scratch. See `mods/work-tracker/README.md` |
 
@@ -55,7 +55,7 @@ bash tools/install-agents.sh codex --apply
 bash tools/install-agents.sh cursor --apply   # copies to ~/.cursor/agents/
 ```
 
-Agents are installed as `arnfar-backend`, `arnfar-frontend`, `arnfar-designer`, `arnfar-contract`, `arnfar-mobile`. The script never overwrites a file and never edits `config.toml`. Codex also needs this in `~/.codex/config.toml`, which you add yourself:
+Agents are installed as `arnfar-database`, `arnfar-backend`, `arnfar-frontend`, `arnfar-designer`, `arnfar-contract`, `arnfar-mobile`. The script never overwrites a file and never edits `config.toml`. Codex also needs this in `~/.codex/config.toml`, which you add yourself:
 
 ```toml
 [features]
@@ -88,6 +88,16 @@ For a feature that involves money, permissions, a state change with rules, a mul
 **3. Read the plan.** Each plan is checked by `/review-standards plan` before its path is shown. The turn ends there and no application code is written yet.
 
 **4. Approve in a new message.** The plan header says `Execution: inline` (light mode, or one task touching at most 3 files) or `sub-agent` (one agent per task). You set `01-design.md` and `02-contract.md` to `approved` after `/review-standards handoff`; agents only ever write `draft`.
+
+**4b. Agents run side by side.** After approval the coding tasks launch by their `depends-on:` graph, not one plan after another. `database` builds the tables first and the backend slices follow it, while the frontend and mobile chains start on the approved contract at the same time; each frontend or mobile plan ends with a Backend check against `03-be-done.md`. One writer per area (a repo's backend folder, its frontend folder, another repo), at most 3 at once (`parallel: { max_writers: N }` in `AGENTS.md`). Rules: [`skills/agent-workflow/references/parallel.md`](skills/agent-workflow/references/parallel.md).
+
+```
+designer ‖ contract ─▶ approve 01 + 02 ─┬─ backend area:  database ─▶ backend slices
+                                        ├─ frontend area: screens ─▶ Backend check
+                                        └─ mobile area:   screens ─▶ Backend check ─▶ verify all ─▶ final review
+```
+
+**4c. Each task gets the model that fits it.** Design and contract run on `opus` (`fable` for an open architecture or a new kind of screen), routine code on `sonnet`, risky code (money, permission, tenant, locks, shared code, a migration on a filled table) on `opus`, and every review on `opus`. The plan writes a `model:` line with its reason into each task, so you approve it with the plan; `models: { brief, coding, review }` in `AGENTS.md` overrides it (`auto`, `inherit` or a model name). Rules: [`skills/agent-workflow/references/models.md`](skills/agent-workflow/references/models.md).
 
 **5. Review gates run during the work.** `/review-standards code` runs after each task marked `review: yes` and once over the whole plan. Agents never run `git add`, `git commit` or `git push`; you decide that afterwards (for example with `/github-flow`).
 

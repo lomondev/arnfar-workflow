@@ -1,6 +1,6 @@
 ---
 name: ui-audit
-description: "Audit a running web page or app in the browser for accessibility and mobile/responsive problems: contrast, control names, labels, focus, target size, reflow at 320 px, text spacing, color-only status, and how it follows the ui-design rules. Use when the user asks to check, review or audit a live or local page (for example 'check this page', 'is it accessible', 'does it work on mobile', 'check the cards and buttons'). Reads the rendered page; it does not edit code. For motion use motion-audit; for a Figma file use design-audit; for a written spec use ux-heuristics."
+description: "Audit a running web page or app in the browser for accessibility and mobile/responsive problems: contrast, control names, labels, focus, target size, reflow at 320 px, text spacing, color-only status, and how it follows the ui-design rules. Use when the user asks to check, review or audit a live or local page (for example 'check this page', 'is it accessible', 'does it work on mobile', 'check the cards and buttons'). Reads the rendered page; it does not edit code. For motion use motion-audit; for a written spec use ux-heuristics; a Figma file is out of scope."
 ---
 
 # UI audit (live page)

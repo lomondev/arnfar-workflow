@@ -1,7 +1,7 @@
 ---
 name: ux-heuristics
 description: >-
-  Nielsen's 10 usability heuristics for Lao + English products, with a government or business layer chosen from the project's Domain. Read before writing or reviewing a screen spec (01-design.md). Checks the written spec; for a finished Figma file use design-audit. Use it whenever a task writes or reviews a screen, form or flow for Lao, government or business users, even when the user says only "check the UX" or "is this screen OK".
+  Nielsen's 10 usability heuristics for Lao + English products, with a government or business layer chosen from the project's Domain. Read before writing or reviewing a screen spec (01-design.md). Checks the written spec, not a Figma file. Use it whenever a task writes or reviews a screen, form or flow for Lao, government or business users, even when the user says only "check the UX" or "is this screen OK".
 ---
 
 # UX heuristics (Nielsen) for Lao + English products

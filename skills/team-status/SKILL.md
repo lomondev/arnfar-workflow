@@ -1,6 +1,6 @@
 ---
 name: team-status
-description: Show where each role stands on a feature (design, backend, frontend, mobile): file status, who must sign, what blocks whom. Read-only. Use in a project with a team: block, or when someone asks "can I start yet", "what is waiting on me", "team status".
+description: Show where each role stands on a feature (design, database, backend, frontend, mobile): file status, who must sign, what blocks whom. Read-only. Use in a project with a team: block, or when someone asks "can I start yet", "what is waiting on me", "team status".
 ---
 
 # Team status

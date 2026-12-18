@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { BranchInfo, Pr, RepoInfo, Stats, Step, Task, TaskStatus } from '../types'
+import type { AutoFix, BranchInfo, ErrorItem, Pr, RepoInfo, Stats, Step, Task, TaskStatus } from '../types'
 
 const EMPTY: Stats = {
   branch: null,
@@ -27,6 +27,11 @@ const BOARD = 'work-board'
 const MAX_TASKS = 40
 const MAX_STEPS = 60
 const GH_EVERY_MS = 120_000
+const MAX_ERRORS = 60
+/** How often one error is sent to Claude by auto-fix before it is left to you. */
+const MAX_FIX_ATTEMPTS = 2
+/** Auto-fix turns in a row without a prompt of yours: stops a fix loop. */
+const MAX_AUTO_RUNS = 3
 
 const stats = atom({ plugin: 'work-tracker', key: 'stats' } as const, EMPTY)
 const isHidden = atom({ plugin: 'work-tracker', key: 'isHidden' } as const, false)
@@ -35,6 +40,13 @@ const currentTask = atom({ plugin: 'work-tracker', key: 'currentTask' } as const
 const selected = atom({ plugin: 'work-tracker', key: 'selected' } as const, null as string | null)
 const repos = atom({ plugin: 'work-tracker', key: 'repos' } as const, [] as RepoInfo[], { shape: 'repos-1' })
 const isGitBusy = atom({ plugin: 'work-tracker', key: 'isGitBusy' } as const, false)
+const errors = atom({ plugin: 'work-tracker', key: 'errors' } as const, [] as ErrorItem[], { shape: 'errors-1' })
+const openError = atom({ plugin: 'work-tracker', key: 'openError' } as const, null as string | null)
+const autoFix = atom({ plugin: 'work-tracker', key: 'autoFix' } as const, 'all' as AutoFix)
+const autoRuns = atom({ plugin: 'work-tracker', key: 'autoRuns' } as const, 0)
+
+const AUTO_LABEL: Record<AutoFix, string> = { all: 'Auto-fix: all', checks: 'Auto-fix: checks', off: 'Auto-fix: off' }
+const AUTO_NEXT: Record<AutoFix, AutoFix> = { all: 'checks', checks: 'off', off: 'all' }
 
 // Claude-style status palette: theme keys, so it follows light / dark.
 const STATUS: Record<TaskStatus, { label: string; icon: string; color: string; border: string }> = {
@@ -71,6 +83,50 @@ const fmtMs = (ms: number | null): string => {
 const clip = (s: string, n: number): string => {
   const one = s.replace(/\s+/g, ' ').trim()
   return one.length > n ? `${one.slice(0, n - 1)}…` : one
+}
+
+/** Keeps line breaks (an error's lines matter), cut to n characters. */
+const clipBlock = (s: string, n: number): string => {
+  const t = s.replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim()
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t
+}
+
+/** What a later passing call must share with a failed one to count as its fix. */
+function errorKey(tool: string, command: string, paths: string[], summary: string): string {
+  if (tool === 'Bash') {
+    const m = TEST_RE.exec(command)
+    return m ? `check:${m[0].replace(/\s+/g, ' ')}` : `bash:${clip(command, 200)}`
+  }
+  const file = paths[0]
+  return file !== undefined && tool !== 'Grep' && tool !== 'Glob' ? `file:${file}` : `${tool}:${summary}`
+}
+
+function fixPrompt(list: ErrorItem[]): string {
+  const rows = list.map((x, i) => {
+    const head = `${i + 1}. ${x.tool}${x.isCheck ? ' (check)' : ''}${x.summary !== '' ? ` · ${x.summary}` : ''}`
+    const cmd = x.command !== null ? `\n   command: ${clip(x.command, 300)}` : ''
+    return `${head}${cmd}\n   error: ${clip(x.detail, 600)}`
+  })
+  return [
+    `Resolve ${list.length === 1 ? 'this error' : `these ${list.length} errors`} from the work tracker.`,
+    'For each one: find the cause, fix it, then run the same command or check again to prove it passes.',
+    'If one no longer matters (a probe, or already solved another way), say so in one line and change nothing for it.',
+    'Do not commit, push or touch a shared database for this.',
+    '',
+    ...rows,
+  ].join('\n')
+}
+
+/** Sends open errors to Claude as a prompt; `consent` names the press that asked. */
+async function sendFix($: EngineInterface, ids: string[] | null, consent: string | null): Promise<number> {
+  const all = await read($, errors)
+  const list = all.filter(x => x.status === 'open' && (ids === null || ids.includes(x.id))).slice(-8)
+  if (list.length === 0) return 0
+  const sent = new Set(list.map(x => x.id))
+  await update($, errors, cur => cur.map(x => (sent.has(x.id) ? { ...x, fixAttempts: x.fixAttempts + 1 } : x)))
+  const text = fixPrompt(list)
+  void $.prompt.submit(consent !== null ? { text, consent } : { text }).catch(() => undefined)
+  return list.length
 }
 
 const baseName = (p: string): string => p.slice(p.lastIndexOf('/') + 1) || p
@@ -252,7 +308,9 @@ export const register: Register = on => {
     await update($, isHidden, () => false).catch(() => undefined)
     await $.command.register({ name: 'tracker-reset', description: 'Reset the work-tracker counters' })
     await $.command.register({ name: 'band', description: 'Show or hide the work-tracker band (terminal: ctrl+x b)' })
-    await $.command.register({ name: 'board', description: 'Open the work board: tasks, tokens and git' })
+    await $.command.register({ name: 'board', description: 'Open the work board: tasks, errors, tokens and git' })
+    await $.command.register({ name: 'fix-errors', description: 'Send the open errors of the work tracker to Claude to resolve' })
+    await $.command.register({ name: 'autofix', description: 'Auto-fix open errors when a task ends: all, checks or off' })
     void refreshRepos($, false).catch(() => undefined)
     // Open the board on every session start / reload; it waits if there is no room yet.
     void openBoard($)
@@ -272,6 +330,20 @@ export const register: Register = on => {
     return { text: placed ? 'Work board opened.' : 'Work board is waiting for room to open.' }
   })
 
+  on('command.run', { command: 'fix-errors' }, async ($, e, next) => {
+    const n = await sendFix($, null, 'Typed /fix-errors').catch(() => 0)
+    return { text: n > 0 ? `Sent ${n} open error${n === 1 ? '' : 's'} to Claude.` : 'No open errors.' }
+  })
+
+  on('command.run', { command: 'autofix' }, async ($, e, next) => {
+    const arg = e.args.trim().toLowerCase()
+    const cur = await read($, autoFix).catch(() => 'all' as AutoFix)
+    const mode: AutoFix = arg === 'all' || arg === 'checks' || arg === 'off' ? arg : AUTO_NEXT[cur]
+    await update($, autoFix, () => mode)
+    await update($, autoRuns, () => 0).catch(() => undefined)
+    return { text: `${AUTO_LABEL[mode]}. all = every open error, checks = failed test / typecheck / lint runs only.` }
+  })
+
   // Terminal only: the desktop app does not hand mods its keys.
   on('ui.key', { component: 'Prompt', key: 'ctrl+x b' }, async ($, e, next) => {
     await update($, isHidden, v => !v).catch(() => undefined)
@@ -281,9 +353,17 @@ export const register: Register = on => {
   on('command.run', { command: 'tracker-reset' }, async ($, e, next) => {
     await update($, stats, s => ({ ...EMPTY, branch: s.branch, dirty: s.dirty })).catch(() => undefined)
     await update($, tasks, () => []).catch(() => undefined)
+    await update($, errors, () => []).catch(() => undefined)
+    await update($, openError, () => null).catch(() => undefined)
+    await update($, autoRuns, () => 0).catch(() => undefined)
     await update($, selected, () => null).catch(() => undefined)
     await update($, isHidden, () => false).catch(() => undefined)
     return { text: 'Work tracker counters reset.' }
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    if (e.origin?.kind !== 'plugin') await update($, autoRuns, () => 0).catch(() => undefined)
+    return next(e)
   })
 
   on('turn.start', async ($, e, next) => {
@@ -340,6 +420,36 @@ export const register: Register = on => {
       checksPassed: t.checksPassed + (isCheck && !failed && !denied ? 1 : 0),
       checksFailed: t.checksFailed + (isCheck && failed ? 1 : 0),
     }))
+    const key = errorKey(e.tool, command, paths, summary)
+    if (failed) {
+      const item: ErrorItem = {
+        id: step.id,
+        taskId,
+        key,
+        tool: e.tool,
+        summary,
+        command: command !== '' ? clipBlock(command, 600) : null,
+        detail: clipBlock(typeof r.text === 'string' && r.text !== '' ? r.text : 'failed (no output)', 1500),
+        isCheck,
+        isSubagent: e.agentId !== undefined,
+        at: startedAt,
+        status: 'open',
+        resolvedBy: null,
+        fixAttempts: 0,
+      }
+      // The same call failing again replaces its older entry: one row per cause.
+      await update($, errors, cur => {
+        const old = cur.find(x => x.status === 'open' && x.key === key)
+        return [...cur.filter(x => x !== old), { ...item, fixAttempts: old?.fixAttempts ?? 0 }].slice(-MAX_ERRORS)
+      }).catch(() => undefined)
+    } else if (!denied) {
+      // The same command, check or file passing later is the fix.
+      await update($, errors, cur =>
+        cur.some(x => x.status === 'open' && x.key === key)
+          ? cur.map(x => (x.status === 'open' && x.key === key ? { ...x, status: 'resolved' as const, resolvedBy: 'rerun' as const } : x))
+          : cur,
+      ).catch(() => undefined)
+    }
     await update($, stats, s => ({
       ...s,
       turnTools: s.turnTools + 1,
@@ -395,6 +505,21 @@ export const register: Register = on => {
       await refreshUsage($).catch(() => undefined)
       void refreshRepos($, false).catch(() => undefined)
       if (failed) $.ui.toast(`✗ Task failed (${e.reason})`)
+      // Auto-resolve: what is still open when the task ends goes back to Claude.
+      const mode = await read($, autoFix).catch(() => 'off' as AutoFix)
+      const runs = await read($, autoRuns).catch(() => MAX_AUTO_RUNS)
+      if (mode !== 'off' && !e.isAborted && e.reason !== 'refusal') {
+        const due = (await read($, errors)).filter(
+          x => x.status === 'open' && x.fixAttempts < MAX_FIX_ATTEMPTS && (mode === 'all' || x.isCheck),
+        )
+        if (due.length > 0 && runs < MAX_AUTO_RUNS) {
+          await update($, autoRuns, n => n + 1).catch(() => undefined)
+          const n = await sendFix($, due.map(x => x.id), null).catch(() => 0)
+          if (n > 0) $.ui.toast(`Auto-fix: sent ${n} open error${n === 1 ? '' : 's'} to Claude`)
+        } else if (due.length > 0) {
+          $.ui.toast(`Auto-fix paused after ${MAX_AUTO_RUNS} runs: ${due.length} error(s) still open, see /board`)
+        }
+      }
     }
     return r
   })
@@ -414,6 +539,11 @@ export const register: Register = on => {
     const own = (await read($, repos))[0]
     const openPrs = (own?.prs ?? []).filter(p => p.state === 'OPEN').length
     const lastTask = (await read($, tasks)).slice(-1)[0]
+    const errList = await read($, errors)
+    const openErrs = errList.filter(x => x.status === 'open')
+    const fixedErrs = errList.filter(x => x.status === 'resolved').length
+    const newestErr = openErrs.slice(-1)[0]
+    const mode = await read($, autoFix)
 
     const isWide = e.props.bodyColumns >= 72
     const line = (key: string, body: JSX.Element): JSX.Element => (
@@ -458,10 +588,30 @@ export const register: Register = on => {
       ),
       line(
         'w3',
-        <Text size="footnote" tabular wrap="truncate-end" maxLines={1}>
-          <Text color={s.toolErrors > 0 ? 'error' : 'success'}>{s.toolErrors > 0 ? `${s.toolErrors} errors` : 'no errors'}</Text>
-          {s.lastError !== null ? <Text dimColor>{` · last: ${s.lastError}`}</Text> : null}
-        </Text>,
+        openErrs.length === 0 ? (
+          <Text size="footnote" tabular wrap="truncate-end" maxLines={1}>
+            <Text color="success">{'no open errors'}</Text>
+            {fixedErrs > 0 ? <Text dimColor>{` · ${fixedErrs} resolved`}</Text> : null}
+          </Text>
+        ) : (
+          <Box flexDirection="row" gap="sm" alignItems="center">
+            <Button
+              key="errors"
+              plain
+              onPress={async () => {
+                await update($, openError, () => newestErr?.id ?? null)
+                void openBoard($)
+              }}
+            >
+              <Text size="footnote" color="error" weight="semibold">{`✗ ${openErrs.length} open error${openErrs.length === 1 ? '' : 's'}`}</Text>
+              <Text size="footnote" dimColor wrap="truncate-end" maxLines={1}>
+                {newestErr !== undefined ? ` · ${newestErr.tool}${newestErr.isCheck ? ' (check)' : ''} ${clip(newestErr.summary, 24)}` : ''}
+              </Text>
+            </Button>
+            <Button key="fix-all" label="Fix" plain onPress={() => void sendFix($, null, 'Pressed Fix on the work-tracker band')} />
+            <Text size="caption" dimColor>{mode === 'off' ? 'auto off' : mode === 'all' ? 'auto' : 'auto: checks'}</Text>
+          </Box>
+        )
       ),
     ])
 
@@ -561,6 +711,11 @@ export const register: Register = on => {
     const s = await read($, stats)
     const repoList = await read($, repos)
     const gitBusy = await read($, isGitBusy)
+    const errList = await read($, errors)
+    const openId = await read($, openError)
+    const mode = await read($, autoFix)
+    const openErrs = errList.filter(x => x.status === 'open').reverse()
+    const closedErrs = errList.filter(x => x.status !== 'open').reverse().slice(0, 6)
 
     const newestFirst = [...list].reverse()
     const sel = list.find(t => t.id === pick) ?? newestFirst[0] ?? null
@@ -592,6 +747,61 @@ export const register: Register = on => {
     const workflow = (
       <Box flexDirection="column">
         {header('Workflow', `${list.length} tasks · ✓${done} ✗${bad}`)}
+        <Box flexDirection="row" alignItems="center" gap="sm">
+          <Text size="caption" color={openErrs.length > 0 ? 'error' : 'success'}>
+            {openErrs.length > 0 ? `ERRORS · ${openErrs.length} OPEN` : 'ERRORS · NONE OPEN'}
+          </Text>
+          <Box flexGrow={1} />
+          {openErrs.length > 0 ? (
+            <Button key="err-fix-all" label="Fix all" plain onPress={() => void sendFix($, null, 'Pressed Fix all on the work board')} />
+          ) : null}
+          <Button key="err-auto" label={AUTO_LABEL[mode]} plain dimColor onPress={() => update($, autoFix, m => AUTO_NEXT[m])} />
+        </Box>
+        {[...openErrs, ...closedErrs].map(x => {
+          const isOpen = x.status === 'open'
+          const isShown = openId === x.id
+          const from = list.find(t => t.id === x.taskId)
+          return (
+            <Box key={`err-${x.id}`} flexDirection="column">
+              <Button key={`err-row-${x.id}`} plain onPress={() => update($, openError, v => (v === x.id ? null : x.id))}>
+                <Text size="footnote" color={isOpen ? 'error' : x.status === 'resolved' ? 'success' : 'inactive'}>
+                  {isOpen ? '✗ ' : x.status === 'resolved' ? '✓ ' : '– '}
+                </Text>
+                <Text size="footnote" weight={isShown ? 'semibold' : 'regular'} dimColor={!isOpen} wrap="truncate-end" maxLines={1}>
+                  {`${x.isSubagent ? '↳ ' : ''}${x.tool}${x.isCheck ? ' check' : ''}${x.summary !== '' ? ` · ${clip(x.summary, 40)}` : ''}`}
+                </Text>
+                <Text size="caption" dimColor>
+                  {isOpen ? (x.fixAttempts > 0 ? ` · sent ${x.fixAttempts}×` : '') : x.resolvedBy === 'rerun' ? ' · passed on re-run' : ' · dismissed'}
+                </Text>
+              </Button>
+              {isShown ? (
+                <Box flexDirection="column" borderStyle="round" borderColor={isOpen ? 'error' : 'subtle'} paddingX={1}>
+                  {from !== undefined ? <Text size="caption" dimColor wrap="truncate-end" maxLines={1}>{`Task: ${from.prompt}`}</Text> : null}
+                  {x.command !== null ? (
+                    <Text size="caption" mono wrap="wrap" maxLines={6}>{`$ ${x.command}`}</Text>
+                  ) : null}
+                  <Text size="caption" dimColor>Cause</Text>
+                  <Text size="caption" mono color={isOpen ? 'error' : 'inactive'} wrap="wrap" maxLines={18}>{x.detail}</Text>
+                  {isOpen ? (
+                    <Box flexDirection="row" gap="sm">
+                      <Button key={`err-fix-${x.id}`} label="Fix this" plain onPress={() => void sendFix($, [x.id], 'Pressed Fix this on the work board')} />
+                      <Button
+                        key={`err-dismiss-${x.id}`}
+                        label="Dismiss"
+                        plain
+                        dimColor
+                        onPress={() =>
+                          update($, errors, cur => cur.map(y => (y.id === x.id ? { ...y, status: 'dismissed' as const, resolvedBy: 'user' as const } : y)))
+                        }
+                      />
+                    </Box>
+                  ) : null}
+                </Box>
+              ) : null}
+            </Box>
+          )
+        })}
+        {section('Tasks')}
         {newestFirst.length === 0 ? <Text dimColor>No tasks yet. Send a prompt to start.</Text> : null}
         {newestFirst.slice(0, 25).map(t => {
           const st = STATUS[t.status]

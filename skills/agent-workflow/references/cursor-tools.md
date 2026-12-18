@@ -6,5 +6,7 @@ Status: open. The superpowers porting guide lists Cursor as having a Claude Code
 |---|---|
 | invoke a skill or plan command | the skill's own name or `/<name>`; confirm in the spike |
 | dispatch a sub-agent for a plan task | Cursor's sub-agent tool with the agent `arnfar-<agent>` (`arnfar-backend` and so on). The agent files exist only after `bash <plugin-root>/tools/install-agents.sh cursor --apply` (copies to `~/.cursor/agents/`); without them set the plan to `Execution: inline` |
+| run ready tasks in parallel (`references/parallel.md`) | several sub-agent calls in one step when the host allows it; otherwise one by one in the same order |
+| choose the model of a sub-agent (`references/models.md`) | open: the generated agent files say `model: inherit`; pick a model per call only when the sub-agent tool allows it |
 | fresh read-only reviewer | Cursor's generic sub-agent (`generalPurpose`) |
 | read a file, search, run a command | the host's file and shell tools |

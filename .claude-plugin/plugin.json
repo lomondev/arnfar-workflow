@@ -1,11 +1,23 @@
 {
   "name": "arnfar-workflow",
-  "version": "0.9.0",
-  "description": "Arnfar agent workflow: plan commands (fe, be, mobile, contract), designer/contract/backend/frontend/mobile sub-agents, review-standards gates and the stack skills they read.",
+  "version": "0.10.0",
+  "description": "Arnfar agent workflow: plan commands (fe, be, mobile, contract), designer/contract/database/backend/frontend/mobile sub-agents run in parallel by area, review-standards gates and the stack skills they read.",
   "author": {
     "name": "Arnfar"
   },
   "homepage": "https://github.com/lomondev/arnfar-workflow",
   "repository": "https://github.com/lomondev/arnfar-workflow",
-  "license": "MIT"
+  "license": "MIT",
+  "keywords": [
+    "workflow",
+    "planning",
+    "sub-agents",
+    "code-review",
+    "bun",
+    "elysia",
+    "drizzle",
+    "nextjs",
+    "expo",
+    "arnfar"
+  ]
 }

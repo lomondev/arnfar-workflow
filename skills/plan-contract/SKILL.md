@@ -9,7 +9,7 @@ description: Plan the API contract (and, if the feature has UI, the design spec)
 
 Do not write application code. The output is a plan file only.
 
-**Models.** Read `models:` in `AGENTS.md` (`{ coding, brief, review }`). A key that is missing or `inherit` means: pass no `model` when launching, so the sub-agent inherits this chat's model. Otherwise pass the named model.
+**Models.** Read `<plugin-root>/skills/agent-workflow/references/models.md`: it says who decides the model (the platform, then `models:` in `AGENTS.md`, then the task's `model:` line) and gives the table the default (`auto`) uses. Give every task a `model:` line from it, and pass that model when you launch the task's agent.
 
 **Skill lookup.** Skills are named by folder (a table cell such as `backend-crud/SKILL.md` means the skill `backend-crud`). Resolve each with `bash <plugin-root>/tools/resolve-skill.sh <name> <repo folder>` (the `path:` of the repo the skill is for, from `AGENTS.md`) and read the `SKILL.md` it prints. The nearest copy wins: project folders first, then `~/.cursor/skills`, `~/.agents/skills` and `~/.claude/skills`, then the plugin's own `skills/` folder (the one next to `tools/`). Write the resolved absolute paths in `Skills loaded` and in each task's `skills:`, and mark every path outside the plugin's `skills/` folder as `(override: project)` or `(override: user)`. If a name does not resolve, stop and report it.
 
@@ -42,6 +42,7 @@ Do not write application code. The output is a plan file only.
 ```
 - task: Screen and state spec
   agent: designer
+  model: <opus, or fable with the reason from `references/models.md`; `inherit` or the named model when `models.brief` in `AGENTS.md` sets one>
   skills: <resolved absolute paths of ui-design and ux-heuristics, plus frontend-design when `Project type` says `design system: none` for a role whose `note:` is not staff back office, admin or internal, or when a screen is a marketing or brand-facing page; a customer app with no design system always gets it>
   references: <for every frontend role the feature touches, absolute paths from its Project type: design system folder, prototype folder, feature reference file (a Figma link is written as url + node id); `none` only when all three are none>
   files: docs/handoffs/<feature>/01-design.md
@@ -50,6 +51,7 @@ Do not write application code. The output is a plan file only.
 
 - task: API contract
   agent: contract
+  model: <opus, or fable with the reason from `references/models.md`; `inherit` or the named model when `models.brief` in `AGENTS.md` sets one>
   skills: <resolved absolute paths of backend-request-response and backend-error-validation>
   references: none
   files: docs/handoffs/<feature>/02-contract.md
@@ -60,5 +62,5 @@ Do not write application code. The output is a plan file only.
 
 For a mobile role (Expo) add the path of `expo-app` to the designer task's `skills:`, resolved with `bash <plugin-root>/tools/resolve-skill.sh expo-app <mobile repo folder>`, and the repo's `mobile-ux` skill when it exists; they hold the app's colors and phone layout rules, and `/plan-mobile` must not add a second designer task when this plan already has one.
 
-8. Run `/review-standards plan` on `plan-contract.md`, fix every failed check (1 round), then show the plan path with the one-line check result and stop. End the turn. Ask the user to approve. Do not launch an agent until the user approves this plan in a later message. After that approval, set `status: approved` on `00-brief.md`, then launch `designer` and `contract` (they run in parallel: put the same exact texts both files must share, such as field names, status names, error messages and codes from the brief, in both prompts, and tell both that only the user closes an Open question and a guess of their own is listed as `assumed:`; when a rule changes later, re-run `contract` first and give its new text to `designer`), one task each, passing the whole task block as the prompt and the `brief` model from `models:` (see Models). Do not launch `backend` or `frontend`.
+8. Run `/review-standards plan` on `plan-contract.md`, fix every failed check (1 round), then show the plan path with the one-line check result and stop. End the turn. Ask the user to approve. Do not launch an agent until the user approves this plan in a later message. After that approval, set `status: approved` on `00-brief.md`, then launch `designer` and `contract` (they run in parallel: put the same exact texts both files must share, such as field names, status names, error messages and codes from the brief, in both prompts, and tell both that only the user closes an Open question and a guess of their own is listed as `assumed:`; when a rule changes later, re-run `contract` first and give its new text to `designer`), one task each, passing the whole task block as the prompt and the model of the task's `model:` line (`opus` by default; `fable` where `references/models.md` says so). Do not launch `backend` or `frontend`.
 9. When both agents have reported, run `/review-standards handoff <feature>` before asking the user to approve `01-design.md` and `02-contract.md`. Fix findings by re-launching the writing agent with the findings, (1 round), then show the user the review report and ask for approval. The handoff files stay `status: draft` until the user approves them.

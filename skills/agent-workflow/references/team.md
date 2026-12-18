@@ -6,6 +6,7 @@ Read this only when `AGENTS.md` has a `team:` block. Without it nothing here app
 ```
 team:
   design:   { owner: <name>, approves: [01-design.md] }
+  database: { owner: <name> }                            # optional; without it the backend owner runs database tasks
   backend:  { owner: <name>, approves: [02-contract.md] }
   frontend: { owner: <name>, approves: [02-contract.md] }   # one key per frontend role
   mobile:   { owner: <name>, approves: [02-contract.md] }
@@ -15,11 +16,11 @@ A key is a role, `owner` is the person (or handle) who runs that role's plans, `
 ## 2. Approval
 - `status: approved` is set only when every role whose `approves` lists the file has signed. A role signs every file it lists, its own included (the design owner signs `01-design.md`). Each signature is the role key added to `approved-by: [backend, frontend]` in the file's frontmatter, written when that owner says so in chat. An agent never writes `approved-by`.
 - `approved-by` is a record, not an access control: nothing stops another person editing it.
-- `03-be-done*.md` and `04-*-done*.md` become `done` by their own role's owner.
+- `03-db-done*.md`, `03-be-done*.md` and `04-*-done*.md` become `done` by their own role's owner (`03-db-done*.md` by the backend owner when `team:` has no `database` key).
 
-## 3. Order (replaces the serial order of `agent-workflow` §3)
+## 3. Order (the same graph as `parallel.md`, with one owner per role)
 - `design` writes `01-design.md` (`/plan-design`); the backend owner writes `02-contract.md` (`/plan-contract`).
-- `frontend` and `mobile` may plan and start as soon as `02-contract.md` (and `01-design.md` when the feature has UI) is approved. `03-be-done.md` is not required: plan from the contract, write `Design vs backend: not yet checked (backend not done)` in the plan header, and run the check as a new task when `03-be-done.md` is done.
+- `frontend` and `mobile` may plan and start as soon as `02-contract.md` (and `01-design.md` when the feature has UI) is approved. `03-be-done.md` is not required: plan from the contract, write `Design vs backend: not yet checked (backend not done)` in the plan header, and end the plan with its Backend check task (`depends-on: plan-be done`), which runs when `03-be-done.md` is done.
 - `backend` and `frontend` both build against `02-contract.md`; neither edits it.
 
 ## 4. Change requests

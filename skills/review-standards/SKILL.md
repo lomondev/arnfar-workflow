@@ -21,7 +21,7 @@ A review must be a bounded check, not an exploration. Put these in the reviewer'
 3. **Violations only.** Report blockers and majors (contract mismatch, missing state, layer-boundary smell, missing validation, duplicated helper, wrong status code, security, a broken `tests:` promise). Leave out style nits and praise. At most 10 items, each in one line: rule, file:line, problem, fix.
 4. **No second opinion on settled things.** Do not report what `conventions:`, installed versions, an `Accepted: yes` deviation, or a documented baseline failure already authorize. A deviation already recorded in a done file with `Accepted: no` is listed once as one `open deviation` line, never as a finding.
 5. **Parallel when independent.** Backend and frontend reviews of one plan, or per-task reviews of different repos, launch in the same step.
-6. **Model.** Use `models.review` from `AGENTS.md`; missing or `inherit` means pass no `model`. A cheaper, faster model is fine for these bounded checks, but only when the user names it there.
+6. **Model.** `opus` with `effort: high` by default (`<plugin-root>/skills/agent-workflow/references/models.md`). `models.review` in `AGENTS.md` overrides it: a named model is used as written, `inherit` passes no `model`. A smaller, faster model only when the user names it there; never fall back to one silently.
 
 ## Arnfar platform mode
 

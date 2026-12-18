@@ -51,6 +51,27 @@ export type Task = {
   paths: string[]
 }
 
+/** One failed tool call, kept with enough detail to see the cause and fix it. */
+export type ErrorItem = {
+  id: string
+  taskId: string | null
+  /** Same key on a later call that passes means this error is resolved. */
+  key: string
+  tool: string
+  summary: string
+  command: string | null
+  detail: string
+  isCheck: boolean
+  isSubagent: boolean
+  at: number
+  status: 'open' | 'resolved' | 'dismissed'
+  resolvedBy: 'rerun' | 'user' | null
+  fixAttempts: number
+}
+
+/** Which open errors are sent back to Claude when a task ends. */
+export type AutoFix = 'off' | 'checks' | 'all'
+
 export type Pr = {
   number: number
   title: string
@@ -87,6 +108,10 @@ declare module 'claude-code' {
       selected: string | null
       repos: Shaped<RepoInfo[]>
       isGitBusy: boolean
+      errors: Shaped<ErrorItem[]>
+      openError: string | null
+      autoFix: AutoFix
+      autoRuns: number
     }
   }
 }

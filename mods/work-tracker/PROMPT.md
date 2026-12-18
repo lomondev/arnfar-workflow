@@ -16,7 +16,7 @@ A professional status tracker for my Claude Code work, in two parts:
    |---|---|---|
    | `● Complete <current task text>` (status dot + word in status color, task dimmed, truncated with …) | `361.1k tokens · $9.00` | `⎇ main ±10` (`clean` in green when nothing changed) |
    | `tasks ✓14 ✗0 · checks 3✓ 1✗` | `63.5k out · 15.1M cache · last 9.7k` (last = last task's tokens) | `↑0 ↓0 · 2 open PRs` (`no upstream` when none) |
-   | `3 errors · last: Write` (`no errors` in green) | context bar `███░░░░░░░ 30% ctx` | buttons **Board** · **Reset** · **Hide** (plain, dim) |
+   | button `✗ 3 open errors · Bash typecheck` (opens the board on that error) + **Fix** + `auto` (`no open errors · 2 resolved` in green) | context bar `███░░░░░░░ 30% ctx` | buttons **Board** · **Reset** · **Hide** (plain, dim) |
 
    Below 72 body columns (`e.props.bodyColumns`), stack the columns vertically.
 
@@ -71,3 +71,12 @@ Claude-native and quiet: theme color keys only (`claude` accent for running and 
 2. `claude plugin test <mod folder>` passes.
 3. After the reload, the band shows 3 columns above the prompt and `/board` opens the board.
 4. Install it for every repo: copy the mod to `~/.claude/local-plugins/work-tracker/`, add `~/.claude/local-plugins/.claude-plugin/marketplace.json` (`{"name":"lomon-local","owner":{"name":"Lomon"},"plugins":[{"name":"work-tracker","source":"./work-tracker","description":"Status band and work board: tasks, tokens, git branches and PRs"}]}`), run `claude plugin marketplace add ~/.claude/local-plugins` and `claude plugin install work-tracker@lomon-local --scope user`, remove the session's own copy so it doesn't load twice, then `/reload-plugins`. Later edits: change the folder, `/reload-plugins`.
+
+## Errors and auto-fix (0.2.0)
+
+- State `errors: Shaped<ErrorItem[]>` (max 60): id (= `tool_use_id`), taskId, key, tool, summary, command, detail (the tool's error text, line breaks kept, 1,500 chars), isCheck, isSubagent, status `open | resolved | dismissed`, resolvedBy, fixAttempts. Also `openError`, `autoFix: 'all' | 'checks' | 'off'` (default `all`), `autoRuns`.
+- `key` = `check:<matched test command>` for a check, `bash:<command>` for other Bash, `file:<path>` for file tools, else `<tool>:<summary>`. A failing call replaces the open entry with the same key; a passing call with the same key marks it `resolved` (`passed on re-run`).
+- Board, top of the Workflow column: `ERRORS · N OPEN`, **Fix all**, the auto-fix mode button (cycles all → checks → off), one button row per error; pressing a row opens a bordered box with the task, the command and the cause, plus **Fix this** and **Dismiss**.
+- Fix = `$.prompt.submit({ text, consent })` with the command and cause of up to 8 open errors, asking Claude to find the cause, fix it and re-run the same command.
+- Auto-fix runs in `turn.complete` of the main loop, never after a stopped or refused turn: open errors with `fixAttempts < 2` (only checks in `checks` mode), at most 3 auto turns in a row; a `prompt.submit` whose origin is not a plugin resets the count.
+- Commands `/fix-errors` and `/autofix [all|checks|off]`.
