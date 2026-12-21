@@ -46,10 +46,17 @@ export function errField(err: unknown): ErrField {
     return { type: typeof err, message: redactUrlCredentials(String(err)) };
   }
   const e = err as Error & { code?: unknown; status?: unknown };
-  const field: ErrField = { type: e.name, message: redactUrlCredentials(e.message) };
-  if (typeof e.code === "string" || typeof e.code === "number") field.code = e.code;
+  // drizzle-orm's DrizzleQueryError is "Failed query: <sql>\nparams: <every bound value>", in `message` and so in `stack`.
+  const message = e.message.split("\nparams: ")[0] ?? "";
+  const field: ErrField = { type: e.name, message: redactUrlCredentials(message) };
+  // Drizzle wraps the driver error: the SQLSTATE is on `cause`.
+  const code = e.code ?? (e.cause as { code?: unknown } | undefined)?.code;
+  if (typeof code === "string" || typeof code === "number") field.code = code;
   if (typeof e.status === "number") field.status = e.status;
-  if (keepStack && e.stack) field.stack = redactUrlCredentials(e.stack);
+  if (keepStack && e.stack) {
+    const stack = e.stack.includes(e.message) ? e.stack.replace(e.message, () => message) : `${e.name}: ${message}`;
+    field.stack = redactUrlCredentials(stack);
+  }
   return field;
 }
 
@@ -61,6 +68,7 @@ export type { Logger };
 ## errField
 
 - `type` is the class name (`PostgresError`, `ValidationError`, `NotFoundError`), `message` the text with URL logins hidden.
+- The `params:` part of a Drizzle error is cut: it holds passwords, tokens and personal values. Test that a failing query logs none of them.
 - `code` comes through for Postgres errors (`23505`, `23503`, `40001`, custom trigger codes such as `AP002`) and for the repo's typed errors that carry one.
 - `status` comes from the repo's typed HTTP errors.
 - Stacks only in `local` / `dev`.

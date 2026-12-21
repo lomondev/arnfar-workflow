@@ -2,6 +2,8 @@
 
 Read this after the user approves the plans of a feature, before you launch the first coding task. It replaces the fixed order "backend, then frontend" of `agent-workflow` §3 with a dependency graph: every task runs as soon as what it needs is done and its area is free. The flow, the gates and the plan files are unchanged; only the launch order is.
 
+When the user asked for separate sessions, or `AGENTS.md` has `parallel: { sessions: auto }`, read the skill `parallel-sessions` too: tasks then run as sessions instead of sub-agents, scheduled by `tools/plan-graph.mjs`.
+
 ## 1. Who writes what
 
 | Agent | Writes | Never writes | Done file |
@@ -22,7 +24,7 @@ Handoff files belong to the feature, not to an area, so in a parallel run only t
 An **area** is the folder one writer owns while it runs: the `path:` of a role in `repos:` (in the Arnfar workspace `<repo>/backend`, `<repo>/frontend`, or the app folder of an Expo repo). `database` and `backend` work in the backend area of the same repo, so they share one area. Handoff agents (`designer`, `contract`) own only their handoff file.
 
 Rules:
-1. **One writer per area.** Two tasks of the same area never run together, even when their `files:` do not overlap: they share the done file, `src/index.ts`, the schema index, the lockfile and the test run. The one exception is a `Parallel` group of `plan-mobile`: its tasks share no file, each writes its own `done-file:`, and the orchestrator runs `verify:` once after the group.
+1. **One writer per area.** Two tasks of the same area never run together, even when their `files:` do not overlap: they share the done file, `src/index.ts`, the schema index, the lockfile and the test run. The one exception is a `Parallel` group of `plan-mobile`: its tasks share no file, each writes its own `done-file:`, and the orchestrator runs `verify:` once after the group. The other: with `worktrees: true` (skill `parallel-sessions`) each task has its own checkout, so tasks of one area that share no file run together.
 2. **Different areas run together** when neither task `depends-on` the other: the backend area and the frontend area of one repo, or two repos.
 3. **Nothing outside an area.** A task whose `files:` leave its area (the root `package.json`, a root script, docs, `.env.example`) runs alone: wait until every running writer of that repo has stopped, then launch it with nothing beside it.
 4. **Cap.** At most `max_writers` coding agents at once: `parallel: { max_writers: N }` in `AGENTS.md`, default 3. Handoff agents and read-only reviewers do not count. In Arnfar platform mode the cap (2), whether one checkout may have two writers, and provider-before-consumer across repos come from `arnfar-platform` §4 and win over this file.

@@ -60,7 +60,7 @@ A lane B task that turns out to touch a contract or a §7 trigger stops that sta
   - **No hit**: the platform rule "one writer per checkout" holds. Run the graph in one checkout one task at a time (database, backend, then frontend), and in parallel only across different repos and for read-only work. Say once, when you show the plans, that same-repo parallel is off until the owner adds that line to `sdlc.md` §3.1. Never add it yourself.
   - **Across repos, either way: provider before consumer.** A consumer repo's coding tasks get the provider's `plan-be-<provider repo> done` in `depends-on:` (each repo's backend plan is `plan-be-<repo>.md`, its ids `be-<repo>-N`), never the bare `plan-be done`, which would include the consumer's own plan; two repos run side by side only when neither consumes what the other changes.
   - **Reviews.** A `review: yes` gate that runs while another agent writes in the same checkout is a task review over that task's files (Opus, no candidate id). The sign-off review of §6 and its candidate id are taken only after every writer of that checkout has stopped and the full checks have run.
-  - No worktree, one branch per repo.
+  - No worktree, one branch per repo. Separate sessions (`parallel-sessions`) follow the same writer limits and never use its worktree option.
 
 ## 5. Models
 
@@ -87,7 +87,7 @@ The platform stack is Bun with Elysia, Drizzle and PostgreSQL (postgres.js) on t
 
 | Use | Skills |
 |---|---|
-| Backend | `backend-standard` (hub), `backend-crud`, `backend-postgres`, `backend-request-response`, `backend-error-validation`, `backend-auth`, `backend-events`, `structured-logging` |
+| Backend | `backend-standard` (hub), `database-design`, `database-security`, `backend-crud`, `backend-postgres`, `backend-request-response`, `backend-error-validation`, `backend-auth`, `backend-events`, `structured-logging` |
 | Web frontend | `frontend-standard` (hub), `nextjs-standard`, `tanstack-query`, `frontend-i18n`, `frontend-ui` (template-based repos), `zod-schema` and `zustand-store` (only where the repo already has them), `frontend-design`, `ui-design`, `ux-heuristics`, `ui-audit`, `motion-audit` |
 | Mobile (Expo) | `expo-app` (hub), `tanstack-query`, `frontend-i18n`, plus the repo's own `.claude/skills` (`mobile-ux`, `money-input`) |
 | Any | `github-flow`, `ponytail`, `ponytail-review`, `structured-logging` |

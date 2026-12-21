@@ -75,4 +75,32 @@ bash tools/lessons.sh add "$lt" none project f/F1 "Reuse SupplierSelect." >/dev/
 bash tools/lessons.sh mark "$lt" 1 applied >/dev/null
 [ -z "$(bash tools/lessons.sh pending "$lt")" ] && [ "$(bash tools/lessons.sh list "$lt" | wc -l | tr -d ' ')" = 1 ] || bad "lessons.sh mark applied did not close the lesson"
 rm -rf "$lt"
+# 13 db-security-scan.sh: blocks injection, passes bound queries, honours the file list
+st="$(mktemp -d)"
+printf '%s\n' 'db.execute(sql.raw(`select ${x}`));' > "$st/bad.ts"
+printf '%s\n' 'db.execute(sql`select ${x}`);' > "$st/good.ts"
+bash tools/db-security-scan.sh "$st" bad.ts | grep -q '^BLOCK sql-raw bad.ts:1' || bad "db-security-scan missed sql.raw"
+bash tools/db-security-scan.sh "$st" good.ts >/dev/null || bad "db-security-scan blocked a bound query"
+rm -rf "$st"
+# 14 plan-graph.mjs schedules by depends-on and files; task-worktree.sh merges a task and refuses stray files
+if command -v node >/dev/null 2>&1 || command -v bun >/dev/null 2>&1; then
+  js="$(command -v node || command -v bun)"; pg="$(mktemp -d)"
+  printf -- '- task: a\n  id: be-1\n  agent: database\n  files: s/t.ts\n- task: b\n  id: be-2\n  agent: backend\n  depends-on: be-1\n  files: s/b.ts\n- task: c\n  id: be-3\n  agent: backend\n  depends-on: be-1\n  files: s/c.ts\n' > "$pg/plan-be.md"
+  "$js" tools/plan-graph.mjs "$pg" --waves | grep -q '3 tasks in 3 waves' || bad "plan-graph: one writer per area"
+  "$js" tools/plan-graph.mjs "$pg" --waves --worktrees | grep -q '3 tasks in 2 waves' || bad "plan-graph: worktree waves"
+  "$js" tools/plan-graph.mjs "$pg" --done be-1 --running be-2 | grep -q '^HOLD be-3' || bad "plan-graph: hold"
+  sed 's/depends-on: be-1/depends-on: be-9/' "$pg/plan-be.md" > "$pg/x" && mv "$pg/x" "$pg/plan-be.md"
+  "$js" tools/plan-graph.mjs "$pg" >/dev/null 2>&1 && bad "plan-graph accepted an unknown id"
+  rm -rf "$pg"
+fi
+wr="$(mktemp -d)"; wt="$PWD/tools/task-worktree.sh"
+(
+  cd "$wr" && git init -q -b main r && cd r && git config user.email check@example.test && git config user.name check && echo a > a && git add a && git commit -qm init
+  bash "$wt" add . f be-1 >/dev/null 2>&1 && exit 1
+  git switch -qc feat/f && t="$(bash "$wt" add . f be-1)" || exit 1
+  echo b > "$t/b" && echo c > "$t/c"
+  bash "$wt" finish . f be-1 msg b >/dev/null 2>&1; [ $? = 3 ] || exit 1
+  rm "$t/c" && bash "$wt" finish . f be-1 msg b >/dev/null 2>&1 && [ -f b ] && [ ! -d "$t" ]
+) || bad "task-worktree.sh add/finish"
+rm -rf "$wr"
 [ $fail = 0 ] && echo "OK: plugin checks passed ($(ls skills | wc -l | tr -d ' ') skills)"; exit $fail

@@ -14,6 +14,8 @@ Sibling skills, read when the task needs them:
 |---|---|
 | a CRUD endpoint end to end | `backend-crud` |
 | Drizzle schema, migration, query, transaction, lock | `backend-postgres` |
+| keys, relations, indexes, growth, other databases | `database-design` |
+| SQL injection, data leaks, database roles, encryption | `database-security` |
 | `t` schemas, DTOs, response and list shapes | `backend-request-response` |
 | typed errors, the error handler, Postgres error mapping | `backend-error-validation` |
 | guards, permissions, tenant scope, API keys, quota | `backend-auth` |
@@ -166,6 +168,8 @@ Never copy a library function into the repo, and never edit `node_modules`. A li
 | Business rule in a route or controller | cannot be tested without HTTP; duplicated across routes |
 | Elysia types (`Context`, `set`, `t`) in a use case or entity | the core depends on the framework |
 | A logger in a repository | double logging; the boundary logs (`structured-logging`) |
+| Input in SQL text (`sql.raw`, `unsafe`, untagged template) | SQL injection (`database-security`) |
+| An error object or a Drizzle message logged | bound values, secrets and personal data in logs |
 | A raw error, Postgres message or stack in a response | leaks schema and data (`backend-error-validation`) |
 | A query on tenant data without its `hof_id` / `com_id` / `branch_id` filter | cross-tenant read or write |
 | Tenant or user id taken from a header without the tenant guard, or defaulted (`?? "system"`) | forged tenant, unattributed writes |

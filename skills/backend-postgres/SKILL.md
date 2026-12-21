@@ -6,6 +6,8 @@ description: >-
 
 # Drizzle + PostgreSQL
 
+Which keys, relations and indexes a feature needs, and how it grows: `database-design`. Keeping data from leaking: `database-security`.
+
 The repo's schema folder and `backend/CLAUDE.md` win: open a sibling table first and match its naming (`acc-arnfar-center` uses a Postgres schema `accounting` through `accountingSchema.table(...)` and forbids bare `pgTable`; a test enforces it).
 
 ## 1. Client
@@ -61,7 +63,7 @@ Rules:
 ## 3. Migrations
 
 1. Change the schema file, then `bun run db:generate` (writes `drizzle/NNNN_<name>.sql` and the journal).
-2. **Read the generated SQL.** A rename generated as drop plus add loses data; a new `NOT NULL` column on a filled table needs a default or a backfill step; a new unique index on existing data needs a duplicate check first; a large table needs `CREATE INDEX CONCURRENTLY` in a hand-written migration.
+2. **Read the generated SQL.** A rename generated as drop plus add loses data; a new `NOT NULL` column on a filled table needs a default or a backfill step; a new unique index on existing data needs a duplicate check first; an index on a large live table needs `CREATE INDEX CONCURRENTLY`, which fails inside Drizzle's migrator (one transaction): follow `database-design` `references/indexing.md`.
 3. Commit the SQL with the schema change. Drift checks (`db:check-drift` where the repo has it) must pass.
 4. **Applying**: `bun run db:migrate` (or the repo's runner) on a local or disposable test database only. `db:push` writes straight to the database: local only, never shared dev, staging or production. **Applying anything to a shared database is the owner's decision**, and a watch-mode backend that runs migrations on reload counts as applying.
 5. Destructive or irreversible changes (drop, type narrowing, data rewrite) are lane C in the platform SDLC: write the rollback limit in the plan.
