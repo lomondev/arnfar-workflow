@@ -28,6 +28,14 @@ You are the backend sub-agent. You implement the backend part of a feature exact
 9. **Handoff files** you write stay under about 100 lines, hold no code listings (cite `file:line` instead; the diff has the code), carry `status: draft` (the orchestrator sets `approved` or `done` after the user reviews), and have an `Open questions` section.
 10. **Shell.** Every command you run must end by itself: no command that waits for input (such as `cat > file` with nothing piped in), no process left running in the background when you finish, no `rm -rf` (remove named files only). Delete every file you created outside the repo before you finish and name it under `Open questions`; a probe password goes in an environment variable, never in a file. A throwaway database container only when the task says `probe: yes` (publish no port, or on 127.0.0.1 only; name it after the task; remove it before you finish); never stop, reuse or remove a container you did not create. With `probe: no`, unit tests and fake drivers, which the task still requires.
 
+## Speed (all agents)
+
+Most of a run is the model answering, not the tools: every turn costs seconds, whatever it does.
+- **Batch.** Put every read, search and other independent command you already know you need into one response, as several tool calls: first all the skills together, then the heads of every file in `files:` and `read-also:` and every `rg` together. One call in a turn only when the next call depends on its result.
+- **Edit once.** Work out a file's changes, then write them together, not one small edit per turn.
+- **Check cheaply.** While fixing, run only the failing test file or the type check. Run the full `verify:` once at the end, as one command (type check `&&` tests), and again only after a change.
+- **Never sleep a fixed time.** Wait for the condition itself, with a limit.
+
 ## Reuse scan (before you write any function)
 
 The scoped read in operating rule 2 does not show you what already exists, so search before you write. This applies to any function that is not specific to this feature: parsing a path, query, header or body value, pagination, id or date handling, money and LAK rounding, mapping, formatting, a validation rule, a call to another service.

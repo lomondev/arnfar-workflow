@@ -22,6 +22,7 @@ A review must be a bounded check, not an exploration. Put these in the reviewer'
 4. **No second opinion on settled things.** Do not report what `conventions:`, installed versions, an `Accepted: yes` deviation, or a documented baseline failure already authorize. A deviation already recorded in a done file with `Accepted: no` is listed once as one `open deviation` line, never as a finding.
 5. **Parallel when independent.** Backend and frontend reviews of one plan, or per-task reviews of different repos, launch in the same step.
 6. **Model.** `opus` with `effort: high` by default (`<plugin-root>/skills/agent-workflow/references/models.md`). `models.review` in `AGENTS.md` overrides it: a named model is used as written, `inherit` passes no `model`. A smaller, faster model only when the user names it there; never fall back to one silently.
+7. **Batch.** The reviewer makes all the reads it already knows it needs in one response, as several tool calls, then only the reads a finding depends on.
 
 ## Arnfar platform mode
 

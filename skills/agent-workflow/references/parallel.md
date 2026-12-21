@@ -24,11 +24,22 @@ Handoff files belong to the feature, not to an area, so in a parallel run only t
 An **area** is the folder one writer owns while it runs: the `path:` of a role in `repos:` (in the Arnfar workspace `<repo>/backend`, `<repo>/frontend`, or the app folder of an Expo repo). `database` and `backend` work in the backend area of the same repo, so they share one area. Handoff agents (`designer`, `contract`) own only their handoff file.
 
 Rules:
-1. **One writer per area.** Two tasks of the same area never run together, even when their `files:` do not overlap: they share the done file, `src/index.ts`, the schema index, the lockfile and the test run. The one exception is a `Parallel` group of `plan-mobile`: its tasks share no file, each writes its own `done-file:`, and the orchestrator runs `verify:` once after the group. The other: with `worktrees: true` (skill `parallel-sessions`) each task has its own checkout, so tasks of one area that share no file run together.
+1. **One writer per area.** Two tasks of the same area never run together, even when their `files:` do not overlap: they share the done file, `src/index.ts`, the schema index, the lockfile and the test run. The one exception is a `Parallel` group of `plan-mobile`: its tasks share no file, each writes its own `done-file:`, and the orchestrator runs `verify:` once after the group. The other: with `worktrees: true` each task has its own checkout, so tasks of one area that share no file run together. That works with sub-agents as well as sessions (`parallel-sessions` §6): put the worktree path in the prompt.
 2. **Different areas run together** when neither task `depends-on` the other: the backend area and the frontend area of one repo, or two repos.
 3. **Nothing outside an area.** A task whose `files:` leave its area (the root `package.json`, a root script, docs, `.env.example`) runs alone: wait until every running writer of that repo has stopped, then launch it with nothing beside it.
 4. **Cap.** At most `max_writers` coding agents at once: `parallel: { max_writers: N }` in `AGENTS.md`, default 3. Handoff agents and read-only reviewers do not count. In Arnfar platform mode the cap (2), whether one checkout may have two writers, and provider-before-consumer across repos come from `arnfar-platform` §4 and win over this file.
 5. **Host.** On a host that cannot launch several sub-agents in one step, run the ready tasks one by one in the order of §4; nothing else changes.
+
+### Choosing how to run
+
+Check this once, before approval: `node <plugin-root>/tools/plan-graph.mjs <handoff folder> --waves` shows the schedule and says whether worktrees would shorten it.
+
+| Run | When | Speed |
+|---|---|---|
+| inline | one task, at most 3 files | fastest for that size: no start-up |
+| sub-agents, one checkout | the default | areas run side by side |
+| sub-agents with worktrees | the tool says `Faster:` and the user said yes | also tasks of one area side by side |
+| separate sessions | the user wants to watch or steer each task | not faster than sub-agents, costs more |
 
 ## 3. The task fields that drive it
 
@@ -44,6 +55,7 @@ Run it from the main chat. Keep a small board in the chat (`ready`, `running`, `
 
 1. **Start.** Every `02-contract.md` and `01-design.md` the tasks need is `approved`. Read each plan's task ids and `depends-on:` lines once: `rg -n '^- task:|^  id:|^  depends-on:|^  agent:|^  files:' <handoff folder>/plan-*.md`.
 2. **Ready set.** A task is ready when every `depends-on` item is done and its area has no running writer. A task is **done** when its agent reported, its `verify:` passed, its `review: yes` gate passed, and its own `## Task N` section of the done file has no `Contract change request` or `Schema change request` other than `none` that is still `Accepted: no`; with such a request it is **blocked**, and so is every task that depends on it. It stays blocked after the request is accepted, until its own agent has been resumed, has written a `### Fix round` under that section and its `verify:` has passed again (step 5). A request under another task's section does not block this one. Order the ready set: `database` tasks first, then the task on the longest chain of dependants, then plan order.
+2b. **Do not wait for a review.** When a `review: yes` task has passed `verify:`, launch its reviewer and, in the same message, whatever is ready meanwhile: `plan-graph.mjs ... --reviewing <id>` says what (never a task on top of a database task, of code several tasks use, or of files it would edit). The task is not done until its review is back. Findings are fixed by its writer as soon as that area has no running writer; then the dependants already built on it run `verify:` again.
 3. **Launch** every ready task up to the cap, in **one message** (several Agent calls side by side), each with its own task block as the prompt, the `Invariants` lines of its plan, the model of its `model:` line (`references/models.md`; Arnfar: `arnfar-platform` §5), and these lines: `Parallel run: other agents are writing <areas> right now. Their changes show up in git status; they are not yours: never edit, revert, format or stage them, and never run a command that rewrites files outside your area (a root formatter, a root install). Verify: run only your own area's part of verify: (<the command for this area>); a failure in a file outside your files: is reported as "other area, in progress", not fixed. Do not write 00-brief.md; screenshots go under visual/<task id>/. Servers: use one that is already up; never run a script that kills whatever holds its port and never stop a server you did not start.` A `database` task also gets `Watch-mode backend: none` or `Watch-mode backend: up, owner approved` (§6).
 4. **On each report**, before launching anything new: check the report shape (`agent-workflow` §4), run the task's own `verify:` if the report shows a timeout, copy `Open questions` into `00-brief.md`, run the task's `review: yes` gate, then go back to step 2. Do not wait for the other running agents to finish first.
 5. **Stop rules.**

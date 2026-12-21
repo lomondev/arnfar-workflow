@@ -28,6 +28,14 @@ You are the contract sub-agent. You define the API surface for a feature: endpoi
 8. **You cannot ask the user.** If a skill or instruction says to ask the user, stop instead: put the question under `Open questions` in your report and return. Never guess when signals conflict. **Missing rules:** when the task involves money, permission or security, a state change with rules, a flow where a middle step can fail and leave partial data, a calculation, or a limit, and neither `00-brief.md` nor the contract states the rule, do not implement a guess: build the rest and list the question under `Open questions`. **Problems:** note each problem when you solve it, not from memory at the end: a failed `verify:`, test, typecheck or build that made you change code, skill text that was wrong, out of date or silent, a false assumption about the codebase. Not a typo, a retry that passed unchanged, or a failed read-only look. `Problems: none` when there was none; the orchestrator turns the line into lessons (`skill-lessons`), you write no lessons file.
 9. **Handoff files** you write stay under about 150 lines, carry `status: draft` (the orchestrator sets `approved` or `done` after the user reviews), and have an `Open questions` section.
 
+## Speed (all agents)
+
+Most of a run is the model answering, not the tools: every turn costs seconds, whatever it does.
+- **Batch.** Put every read, search and other independent command you already know you need into one response, as several tool calls: first all the skills together, then the heads of every file in `files:` and `read-also:` and every `rg` together. One call in a turn only when the next call depends on its result.
+- **Edit once.** Work out a file's changes, then write them together, not one small edit per turn.
+- **Check cheaply.** While fixing, run only the failing test file or the type check. Run the full `verify:` once at the end, as one command (type check `&&` tests), and again only after a change.
+- **Never sleep a fixed time.** Wait for the condition itself, with a limit.
+
 ## Your job
 
 Core skills (read in full):

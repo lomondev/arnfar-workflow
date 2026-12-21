@@ -1,7 +1,7 @@
 ---
 name: parallel-sessions
 description: >-
-  Run the tasks of approved plans automatically as separate Claude Code sessions, in parallel where the plan's depends-on and files allow: the schedule from tools/plan-graph.mjs, launching in the desktop app or with headless claude, accepting each result, optional git worktrees so more than one task of the same area can run, and merging them back. Use it when the user asks to run tasks in separate or parallel sessions, to finish a plan faster, to run it in the background, or when AGENTS.md has parallel sessions auto, even if they only say "run them all at once".
+  Run the tasks of approved plans automatically as separate Claude Code sessions, in parallel where the plan's depends-on and files allow: the schedule from tools/plan-graph.mjs, launching in the desktop app or with headless claude, accepting each result, optional git worktrees (for sessions or sub-agents) so more than one task of the same area can run, and merging them back. Use it when the user asks to run tasks in separate or parallel sessions, to use worktrees, to run a plan in the background, or when AGENTS.md has parallel sessions auto, even if they only say "run them all at once".
 ---
 
 # Parallel sessions
@@ -10,7 +10,7 @@ The dispatch rules of `<plugin-root>/skills/agent-workflow/references/parallel.m
 
 ## 1. When
 
-Only when the user asked for sessions (for this run, or with `parallel: { sessions: auto }` in `AGENTS.md`) **and** the plans are approved **and** there are at least two tasks left. Otherwise use sub-agents: on one checkout they run just as much in parallel and cost less, because every session loads its instructions and tools again.
+Only when the user asked for sessions (for this run, or with `parallel: { sessions: auto }` in `AGENTS.md`) **and** the plans are approved **and** there are at least two tasks left. Otherwise use sub-agents: on one checkout they run just as much in parallel and cost less, because every session loads its instructions and tools again. Sessions are not the way to make a plan faster (`parallel.md`, Choosing how to run); worktrees can be, and they need no sessions: with sub-agents, use sections 2, 5 and 6 and put the worktree path in the prompt instead of sections 3 and 4.
 
 What sessions add: the user can open, watch and stop each one, this chat stays small, and with worktrees more than one task of the same area can run.
 
@@ -31,7 +31,7 @@ Add `--worktrees` when they are on, `--max N` for `max_writers` (`bun` runs the 
 After approval, ask for the next tasks, passing what you know:
 
 ```bash
-node <plugin-root>/tools/plan-graph.mjs <handoff folder> --done be-1,fe-1 --running be-2 --blocked fe-2
+node <plugin-root>/tools/plan-graph.mjs <handoff folder> --done be-1,fe-1 --running be-2 --reviewing be-3 --blocked fe-2
 ```
 
 Launch every `START` line in one step, never a `HOLD`. A task is `--done` only when section 5 accepted it. The waves are an estimate: start the next task when its `HOLD` clears, not when a whole wave ends. After a context summary, rebuild the three lists from the done files, `git log` and the running sessions.

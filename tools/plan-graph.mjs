@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// plan-graph.mjs <handoff folder> [--done ids] [--running ids] [--blocked ids] [--max N] [--worktrees] [--waves]
+// plan-graph.mjs <handoff folder> [--done ids] [--running ids] [--reviewing ids] [--blocked ids] [--max N] [--worktrees] [--waves]
+// --reviewing: written and verify passed, review not back yet. It holds no writer, and dependants may start on it.
 // Reads the coding tasks of plan-*.md and says which can start now (default) or the whole schedule (--waves).
 // Exit 0; 1 for a plan that cannot be scheduled (unknown id, cycle, duplicate id, no tasks); 2 for bad arguments.
 // Runs on node or bun. It changes nothing.
@@ -11,7 +12,7 @@ const AGENTS = new Set(["database", "backend", "frontend", "mobile"]);
 const ID = /\b(?:be|fe|mobile)(?:-[a-z0-9]+)*?-\d+\b/g;
 
 const usage = (msg) => {
-  console.error(`${msg}\nusage: plan-graph.mjs <handoff folder> [--done ids] [--running ids] [--blocked ids] [--max N] [--worktrees] [--waves]`);
+  console.error(`${msg}\nusage: plan-graph.mjs <handoff folder> [--done ids] [--running ids] [--reviewing ids] [--blocked ids] [--max N] [--worktrees] [--waves]`);
   process.exit(2);
 };
 const fail = (msg) => {
@@ -20,13 +21,13 @@ const fail = (msg) => {
 };
 
 const args = process.argv.slice(2);
-const opts = { done: [], running: [], blocked: [], max: 3, worktrees: false, waves: false };
+const opts = { done: [], running: [], reviewing: [], blocked: [], max: 3, worktrees: false, waves: false };
 let folder;
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   if (a === "--worktrees") opts.worktrees = true;
   else if (a === "--waves") opts.waves = true;
-  else if (a === "--done" || a === "--running" || a === "--blocked") opts[a.slice(2)] = (args[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  else if (a === "--done" || a === "--running" || a === "--reviewing" || a === "--blocked") opts[a.slice(2)] = (args[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   else if (a === "--max") opts.max = Number(args[++i]);
   else if (!a.startsWith("-") && !folder) folder = a;
   else usage(`unknown argument ${a}`);
@@ -103,7 +104,7 @@ for (const t of tasks) {
   if (byId.has(t.id)) fail(`id ${t.id} is used twice`);
   byId.set(t.id, t);
 }
-for (const id of [...opts.done, ...opts.running, ...opts.blocked]) if (!byId.has(id)) fail(`unknown id on the command line: ${id}`);
+for (const id of [...opts.done, ...opts.running, ...opts.reviewing, ...opts.blocked]) if (!byId.has(id)) fail(`unknown id on the command line: ${id}`);
 
 // depends-on -> task ids, handoff files, and text we cannot read (which holds the task rather than guessing)
 for (const t of tasks) {
@@ -169,9 +170,15 @@ function statusOf(name) {
   return readFileSync(path, "utf8").match(/^---\n[\s\S]*?^status:\s*(\S+)/m)?.[1] ?? "none";
 }
 
+const reviewing = new Set(opts.reviewing);
+/** May `t` build on `dep` before its review is back? Not on tables, not on what several tasks share, not on files `t` edits. */
+function usableInReview(t, dep) {
+  return reviewing.has(dep.id) && dep.agent !== "database" && !dep.alone && users.get(dep.id).length < 2 && !overlap(t, dep);
+}
+
 /** What `t` still waits for. In a simulation the done files of later tasks do not exist yet, so they are not asked for. */
 function waiting(t, done, simulate) {
-  const out = t.needs.filter((n) => !done.has(n));
+  const out = t.needs.filter((n) => !done.has(n) && !usableInReview(t, byId.get(n)));
   out.push(...t.missingPlans.map((p) => `${p} (not written)`));
   if (t.unread) out.push(`unreadable depends-on text "${t.unread}"`);
   for (const h of t.handoffs) {
@@ -183,11 +190,23 @@ function waiting(t, done, simulate) {
   return out;
 }
 
+function schedule(done) {
+  const waves = [];
+  const finished = new Set(done);
+  while (finished.size < tasks.length) {
+    const { start, hold } = pick(finished, new Set(), new Set(), true);
+    if (start.length === 0) fail(`nothing can start: ${hold.map(([t, why]) => `${t.id} ${why}`).join("; ")}`);
+    waves.push(start);
+    start.forEach((t) => finished.add(t.id));
+  }
+  return waves;
+}
+
 function pick(done, running, blocked, simulate) {
   const start = [];
   const hold = [];
   for (const t of priority) {
-    if (done.has(t.id) || running.has(t.id) || blocked.has(t.id)) continue;
+    if (done.has(t.id) || running.has(t.id) || blocked.has(t.id) || reviewing.has(t.id)) continue;
     const why = waiting(t, done, simulate);
     if (why.length) {
       hold.push([t, `waits for ${why.join(", ")}`]);
@@ -205,23 +224,23 @@ function pick(done, running, blocked, simulate) {
 const line = (t) => `${t.id} ${t.agent} model=${t.model} review=${t.review ? "yes" : "no"} "${t.title}"`;
 
 if (opts.waves) {
-  const done = new Set(opts.done);
   const before = [...new Set(tasks.flatMap((t) => t.handoffs.filter((h) => /^0[0-2]-/.test(h.name)).map((h) => `${h.name}${h.status ? ` ${h.status}` : ""}`)))];
   if (before.length) console.log(`Needs before the run: ${before.join(", ")}`);
-  let wave = 0;
-  while (done.size < tasks.length) {
-    const { start, hold } = pick(done, new Set(), new Set(), true);
-    if (start.length === 0) fail(`nothing can start: ${hold.map(([t, why]) => `${t.id} ${why}`).join("; ")}`);
-    console.log(`Wave ${++wave}: ${start.map((t) => `${t.id} (${t.agent}, ${t.model})`).join("  |  ")}`);
-    start.forEach((t) => done.add(t.id));
+  const waves = schedule(opts.done);
+  waves.forEach((w, i) => console.log(`Wave ${i + 1}: ${w.map((t) => `${t.id} (${t.agent}, ${t.model})`).join("  |  ")}`));
+  console.log(`${tasks.length} tasks in ${waves.length} waves, ${opts.worktrees ? "with worktrees" : "one writer per area"}, at most ${opts.max} at once`);
+  if (!opts.worktrees) {
+    opts.worktrees = true;
+    const faster = schedule(opts.done).length;
+    console.log(faster < waves.length ? `Faster: worktrees give ${faster} waves (needs the user's yes, skill parallel-sessions)` : "Worktrees would not shorten this plan");
   }
-  console.log(`${tasks.length} tasks in ${wave} waves, ${opts.worktrees ? "with worktrees" : "one writer per area"}, at most ${opts.max} at once`);
 } else {
   const done = new Set(opts.done);
   const running = new Set(opts.running);
   const { start, hold } = pick(done, running, new Set(opts.blocked), false);
   for (const t of start) console.log(`START ${line(t)}`);
   for (const id of running) console.log(`RUNNING ${id}`);
+  for (const id of reviewing) console.log(`REVIEWING ${id}`);
   for (const id of opts.blocked) console.log(`BLOCKED ${id}`);
   for (const [t, why] of hold) console.log(`HOLD ${t.id} ${why}`);
   console.log(`${done.size}/${tasks.length} done, ${start.length} to start, ${running.size} running`);
