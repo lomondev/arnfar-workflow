@@ -2,7 +2,7 @@
 
 What changed for a user of the plugin, newest first. A version is the `version` of the three manifests. While the version is 0.x, a MINOR release may change handoff file formats or plan fields and a PATCH release holds fixes only (`CONTRIBUTING.md`). The cause and the check of each fix are in `docs/maintenance.md`. This file starts at 0.10.0; earlier releases are in the git history only.
 
-## 0.16.0 (unreleased)
+## 0.16.0 (2026-12-23)
 
 Checked by the static checks, by the eval cases (most ask what the workflow would do, three grade a written file; baselines in `evals/README.md`) and by one review test on planted defects. One full feature (a backend and a Tauri desktop app, 11 tasks) ran through the plugin as it stood after the first round of fixes; the texts changed after that have not been read by a full run (`docs/maintenance.md`, "Full feature run"). What each part rests on is in `docs/operating-guide.md` section 9.
 
@@ -110,7 +110,7 @@ Checked by the static checks, by the eval cases (most ask what the workflow woul
 
 ## 0.15.1 (2026-12-22, not published on its own: its fixes ship with 0.16.0)
 
-No tag and no branch on the remote carries this version, so nobody can install it. An install from GitHub is 0.15.0 until 0.16.0 is published.
+No tag and no branch on the remote carries this version, so nobody could install it by itself. An install from GitHub was 0.15.0 until 0.16.0 was published.
 
 - The session-start rule arrives whole in a profiled workspace: it goes out as two hooks, each within the 10,000 characters Claude Code keeps of one hook's text. Before, a session got sections 0 and 1 only.
 - The session-start hook ends on a relative or Windows project path instead of waiting for its timeout.
