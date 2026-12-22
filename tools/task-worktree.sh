@@ -34,16 +34,23 @@ shift 5
 [ -d "$tree" ] || die "no worktree at $tree"
 
 outside=""
-while IFS= read -r -d '' entry; do
-  path="${entry:3}"; ok=""
-  for want in "$@"; do
+check_path() { # <path>: adds it to $outside unless the task's list covers it
+  local path="$1" want
+  for want in "${wanted[@]}"; do
     case "$want" in
-      */) case "$path" in "$want"*) ok=1 ;; esac ;;
-      *) [ "$path" = "$want" ] && ok=1 ;;
+      */) case "$path" in "$want"*) return 0 ;; esac ;;
+      *) [ "$path" = "$want" ] && return 0 ;;
     esac
   done
-  [ -n "$ok" ] || outside="$outside $path"
+  case " $outside " in *" $path "*) ;; *) outside="$outside $path" ;; esac
+}
+wanted=("$@")
+while IFS= read -r -d '' entry; do check_path "${entry:3}"
 done < <(git -C "$tree" status --porcelain -z --untracked-files=all --no-renames)
+# What the task committed by itself counts too. Agents are told never to commit, and one that did
+# used to get its other files merged without this check ever seeing them.
+while IFS= read -r -d '' path; do check_path "$path"
+done < <(git -C "$tree" diff --name-only -z --no-renames "$base...HEAD")
 [ -z "$outside" ] || die "changed outside the task's paths:$outside" 3
 
 if [ -n "$(git -C "$tree" status --porcelain)" ]; then

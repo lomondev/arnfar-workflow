@@ -62,6 +62,7 @@ Claude-native and quiet: theme color keys only (`claude` accent for running and 
 - **Never put a `Box` or a `<>` fragment inside a `Text`.** The band is then dropped silently ("Box inside an inline element"). Nest only `Text` in `Text`; wrap optional groups in `<Text>`.
 - **A helper that takes `$` must be a top-level function declaration** (not a closure inside `register`), or validate refuses it. Type it as `EngineInterface`.
 - **`/band` hide must not stick:** reset `isHidden` to false in `session.start`, which also runs on every reload.
+- **The git lock must not stick either:** reset `isGitBusy` to false in `session.start`. `$.state` outlives a reload, so a refresh cut off mid-way left the flag set and no later refresh ran (0.4.1).
 - **Gating hooks** (`tool.call`, `command.run`): `.catch(() => undefined)` on every state write, so a failed write never blocks a tool call.
 - Test hooks in `*.test.tsx` with `claude-code/testing`: stub `clock.now`, `session.cwd`, `session.usage`, `process.run`, `turn.start` (return `{ turnId: e.turnId }`), `turn.complete`, `tool.call`. Drive a real task (turn.start → tool calls, one failing → turn.complete) **before** mounting, so the optional parts draw. Mount the band and the board on `desktop`, `terminal`, `vscode`, `mobile` and find the headings, the task button and the error text.
 

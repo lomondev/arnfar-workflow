@@ -16,8 +16,10 @@ f="$root/lessons.md"; max_open=40
 one_line() { printf '%s' "$1" | tr '\n\r\t|' '    ' | sed 's/  */ /g; s/^ //; s/ $//'; }
 norm() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cd '[:alnum:]'; }
 rows() { [ -f "$f" ] && grep -n '^- [0-9]\{4\}-[0-9][0-9]-[0-9][0-9] | ' "$f"; }   # "<file line>:<lesson line>"
-show() { # <awk condition on fields: $2 skill, $3 scope, $4 status>
-  rows | awk -F' [|] ' -v OFS=' | ' "{ n++; sub(/^[0-9]+:- /, \"\", \$1) } $1 { print n \". \" \$2, \$3, \$4, \$5, \$6 }"
+show() { # <awk condition on fields: $2 skill, $3 scope, $4 status> [skill, compared as ENVIRON["WANT"]]
+  # The condition is program text and always one of the fixed strings below. A value from the caller
+  # goes in through the environment: pasted into the program, a skill name could run a command.
+  rows | WANT="${2:-}" awk -F' [|] ' -v OFS=' | ' "{ n++; sub(/^[0-9]+:- /, \"\", \$1) } $1 { print n \". \" \$2, \$3, \$4, \$5, \$6 }"
 }
 case "$cmd" in
   add)
@@ -41,7 +43,7 @@ EOF
     exit 0 ;;
   list)
     want="${3:-}"
-    if [ -n "$want" ]; then show "\$4 == \"open\" && \$2 == \"$(one_line "$want")\""; else show '$4 == "open"'; fi ;;
+    if [ -n "$want" ]; then show '$4 == "open" && $2 == ENVIRON["WANT"]' "$(one_line "$want")"; else show '$4 == "open"'; fi ;;
   pending) show '$4 == "open" && $3 == "general"' ;;
   mark|drop)
     n="${3:-}"; st="${4:-}"

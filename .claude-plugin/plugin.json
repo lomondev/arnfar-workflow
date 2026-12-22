@@ -1,6 +1,6 @@
 {
   "name": "arnfar-workflow",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "description": "Arnfar agent workflow: plan commands (fe, be, mobile, contract), designer/contract/database/backend/frontend/mobile sub-agents run in parallel by area, review-standards gates and the stack skills they read.",
   "author": {
     "name": "Arnfar"

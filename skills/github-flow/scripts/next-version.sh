@@ -52,7 +52,9 @@ else
 fi
 
 # Collect commit subjects + bodies, NUL-separated so bodies stay intact.
-mapfile -d '' COMMITS < <(git log --format='%B%x00' "$RANGE" 2>/dev/null || true)
+# A read loop, not `mapfile -d ''`: that needs bash 4.4, and macOS ships 3.2 ("mapfile: command not found", exit 127).
+COMMITS=()
+while IFS= read -r -d '' ONE; do COMMITS+=("$ONE"); done < <(git log --format='%B%x00' "$RANGE" 2>/dev/null || true)
 
 BUMP="none"
 declare -a BREAKING=() FEATURES=() FIXES=() OTHER=() MALFORMED=()
@@ -62,7 +64,8 @@ raise() { [[ $(rank "$1") -gt $(rank "$BUMP") ]] && BUMP="$1"; return 0; }
 
 CONV_RE='^(feat|fix|refactor|chore|docs|test|perf|build|ci|style|revert)(\([a-z0-9._/-]+\))?(!)?: .+'
 
-for MSG in "${COMMITS[@]}"; do
+# ${A[@]+...}: bash before 4.4 calls an empty array unbound under `set -u` (no commits since the tag).
+for MSG in ${COMMITS[@]+"${COMMITS[@]}"}; do
   # git leaves a newline between NUL-separated records; strip leading blank
   # lines or every subject after the first comes back empty.
   MSG="${MSG#"${MSG%%[![:space:]]*}"}"

@@ -6,7 +6,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\""
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\" --part 1",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\" --part 2",
+            "timeout": 15
           }
         ]
       }

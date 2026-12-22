@@ -113,12 +113,45 @@ function isPlatform(ws) {
   return /^## Agent workflow \(SDLC\)/m.test(readText(join(ws, 'AGENTS.md')))
 }
 
-/** `models: { brief: auto, coding: opus, review: auto }` of the profile; a missing key is `auto`. @param {string} profile @param {Stage} stage */
+/**
+ * `models: { brief: auto, coding: opus, review: auto }` of the profile; a missing key is `auto`.
+ * The same keys written as a block (`models:` alone, then indented `key: value` lines) are read too:
+ * a hand-edited profile in that form used to be ignored without a word.
+ * @param {string} profile @param {Stage} stage
+ */
 function stageSetting(profile, stage) {
-  const line = /^models:\s*\{([^}\n]*)\}/m.exec(profile)
-  if (line === null) return 'auto'
-  const m = new RegExp(`\\b${stage}\\s*:\\s*([\\w.\\-\\[\\]]+)`).exec(line[1] ?? '')
+  const inline = /^models:[ \t]*\{([^}\n]*)\}/m.exec(profile)
+  const block = inline === null ? /^models:[ \t]*(?:#[^\n]*)?\r?\n((?:[ \t]+[^\n]*(?:\r?\n|$))+)/m.exec(profile) : null
+  const body = inline?.[1] ?? block?.[1] ?? ''
+  // [ \t]* and not \s*: in the block form a key with no value (`coding:` then `review: opus` on the
+  // next line) used to read the next key's name as its model, and the hook then did nothing for that stage.
+  const m = new RegExp(`\\b${stage}[ \\t]*:[ \\t]*([\\w.\\-\\[\\]]+)`).exec(body)
   return (m?.[1] ?? 'auto').toLowerCase()
+}
+
+/**
+ * The value of a task's `model:` line: `inherit`, an alias, or a full id such as `claude-opus-<version>`.
+ * The launch tool takes aliases only, so a full id counts as its family. Any other word (a task that
+ * says `model: Supplier`) is not a model line.
+ * @param {string} word @returns {Model | 'inherit' | null}
+ */
+function plannedModel(word) {
+  const s = word.toLowerCase()
+  if (s === 'inherit') return 'inherit'
+  if (Object.prototype.hasOwnProperty.call(RANK, s)) return /** @type {Model} */ (s)
+  return /(^|[.:/])claude-/.test(s) ? toModel(s) : null
+}
+
+/**
+ * models.md §2: when `fable` cannot run, the launch moves to `opus` and says so with a
+ * `model-fallback: opus (<why>)` line in its prompt. Without that line a launch on `opus` is raised
+ * back to `fable`, which made the documented fallback impossible. Only this one step is accepted.
+ * @param {string} text @param {Model | null} given @param {Model} want
+ */
+function isDeclaredFallback(text, given, want) {
+  if (want !== 'fable' || given !== 'opus') return false
+  const line = /^\s*model-fallback:\s*([\w.\-\[\]]+)/m.exec(text)
+  return line !== null && plannedModel(line[1] ?? '') === 'opus'
 }
 
 /** Which agent of this plugin a launch is, or `review`, or null for anything else. @param {string} type @param {string} text */
@@ -152,19 +185,23 @@ function decide(input) {
   if (setting !== 'auto') {
     const named = toModel(setting)
     if (named === null) return out('keep', null, `models.${stage} names a model this tool cannot pass`)
-    return given === named ? out('keep', null, `already models.${stage}`) : out('set', { model: named, effort: null, reason: '' }, `models.${stage} in AGENTS.md`)
+    if (given === named) return out('keep', null, `already models.${stage}`)
+    if (isDeclaredFallback(text, given, named)) return out('keep', null, `declared fallback: ${named} could not run`)
+    // models.md §2: every review runs with effort high, also on a model the user named.
+    return out('set', { model: named, effort: stage === 'review' ? 'high' : null, reason: '' }, `models.${stage} in AGENTS.md`)
   }
 
   // 3. The task's own `model:` line, else the table.
   /** @type {Choice} */
   let want
-  const planned = /^\s*model:\s*(inherit|sonnet|opus|fable|haiku)\b[ \t]*(?:\(([^)\n]*)\))?/m.exec(text)
+  const line = /^\s*model:\s*([\w.\-\[\]]+)[ \t]*(?:\(([^)\n]*)\))?/m.exec(text)
+  const planned = line === null ? null : plannedModel(line[1] ?? '')
   if (agent === 'review') {
     want = { model: 'opus', effort: 'high', reason: 'every review runs on opus' }
   } else if (planned !== null) {
-    if (planned[1] === 'inherit') return out('keep', null, 'the task says model: inherit')
-    const m = /** @type {Model} */ (planned[1])
-    want = { model: m, effort: stage === 'coding' && RANK[m] >= RANK.opus ? 'high' : null, reason: `the task's model: line${planned[2] ? ` (${planned[2].trim()})` : ''}` }
+    if (planned === 'inherit') return out('keep', null, 'the task says model: inherit')
+    const m = planned
+    want = { model: m, effort: stage === 'coding' && RANK[m] >= RANK.opus ? 'high' : null, reason: `the task's model: line${line?.[2] ? ` (${line[2].trim()})` : ''}` }
   } else {
     const row = TABLE[agent]
     if (row === undefined) return null
@@ -178,6 +215,7 @@ function decide(input) {
   if (given === null) return out('set', want, want.reason)
   // Never lower: a model above the choice is the orchestrator's step up after a failed round.
   if (RANK[given] >= RANK[want.model]) return out('keep', null, `already ${given}`)
+  if (isDeclaredFallback(text, given, want.model)) return out('keep', null, `declared fallback: ${want.model} could not run`)
   return out('raise', want, want.reason)
 }
 
@@ -212,12 +250,14 @@ async function main() {
   const mode = typeof input.permission_mode === 'string' ? input.permission_mode : ''
   if (!REWRITE_MODES.has(mode)) {
     const args = `model: "${d.model}"${effort !== null ? `, effort: "${effort}"` : ''}`
+    // Without this the only way out of a `fable` that cannot run was a launch this hook refuses again.
+    const fallback = d.model === 'fable' ? ' Only if that launch then fails because fable cannot run: launch on model: "opus" with the line `model-fallback: opus (<the error>)` added to the prompt.' : ''
     process.stdout.write(
       `${JSON.stringify({
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
           permissionDecision: 'deny',
-          permissionDecisionReason: `arnfar-workflow model rule (references/models.md): launch this ${d.agent} agent again with ${args} and everything else unchanged. Reason: ${d.reason}. This is the plugin's own rule, not a failure: do not ask the user, re-issue the call.`,
+          permissionDecisionReason: `arnfar-workflow model rule (references/models.md): launch this ${d.agent} agent again with ${args} and everything else unchanged. Reason: ${d.reason}. This is the plugin's own rule, not a failure: do not ask the user, re-issue the call.${fallback}`,
         },
       })}\n`,
     )

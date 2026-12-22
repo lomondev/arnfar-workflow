@@ -21,6 +21,14 @@ def stamp(text: str) -> float:
     return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
 
 
+def day(text: str) -> float:
+    """--since as a timestamp; a value that is not a date is a usage error, not a traceback."""
+    try:
+        return datetime.fromisoformat(text).timestamp()
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a date (YYYY-MM-DD): {text}") from None
+
+
 def read_run(path: str) -> dict | None:
     turns: dict[str, list[str]] = {}
     opened: dict[str, float] = {}
@@ -66,10 +74,10 @@ def read_run(path: str) -> dict | None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--since", help="only runs whose file changed on or after this date")
+    parser.add_argument("--since", type=day, default=0.0, help="only runs whose file changed on or after this date")
     parser.add_argument("--match", default="", help="only project folders containing this text")
     args = parser.parse_args()
-    since = datetime.fromisoformat(args.since).timestamp() if args.since else 0.0
+    since = args.since
     root = os.path.expanduser("~/.claude/projects")
     runs = []
     for path in glob.glob(f"{root}/*/*/subagents/**/agent-*.jsonl", recursive=True):

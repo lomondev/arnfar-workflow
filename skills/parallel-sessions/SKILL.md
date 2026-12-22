@@ -34,7 +34,7 @@ After approval, ask for the next tasks, passing what you know:
 node <plugin-root>/tools/plan-graph.mjs <handoff folder> --done be-1,fe-1 --running be-2 --reviewing be-3 --blocked fe-2
 ```
 
-Launch every `START` line in one step, never a `HOLD`. A task is `--done` only when section 5 accepted it. The waves are an estimate: start the next task when its `HOLD` clears, not when a whole wave ends. After a context summary, rebuild the three lists from the done files, `git log` and the running sessions.
+Launch every `START` line in one step, never a `HOLD`. A task is `--done` only when section 5 accepted it. The waves are an estimate: start the next task when its `HOLD` clears, not when a whole wave ends. After a context summary, rebuild the four lists (`--done`, `--running`, `--reviewing`, `--blocked`) from the done files, `git log` and the running sessions.
 
 ## 3. The brief of one session
 
@@ -52,6 +52,8 @@ With worktrees each task writes its own done file (`03-be-done-<id>.md`, `04-fe-
 cd <repo or worktree> && env -u CLAUDECODE claude -p --agent arnfar-workflow:<agent> --model <model> --permission-mode <yours or lower> --output-format json < <brief file> > <log file> 2>&1
 ```
 
+`--model` takes the alias the `START` line prints; leave `--model` out when that line says `model=inherit` (the launch takes aliases only, `docs/hosts.md`).
+
 Nobody can answer a permission prompt in such a session: what would prompt is denied. Never raise the permission mode, add `bypassPermissions` or widen permission rules to get past that; run the denied check yourself and tell the user.
 
 **Codex, Cursor.** No tested way to start a session: use sub-agents as `parallel.md` says.
@@ -60,7 +62,7 @@ Nobody can answer a permission prompt in such a session: what would prompt is de
 
 A session's report is its claim, not proof.
 
-1. The done file exists and the report has its lines (`Skills read`, `Standards check`, `Verification`, `Problems`).
+1. The done file exists and the report has its lines (`Skills read`, `Standards check`, `Verification`, `Problems`). A session that ended without them (the command exited non-zero, or its log ends in an error) is a launch with no report: `parallel.md` §4 step 5 says what to look at, how often to start it again (twice) and what is never retried.
 2. Run the task's `verify:` yourself, in the folder it worked in.
 3. A `review: yes` task gets `/review-standards code` over its files, before any merge.
 4. Copy `Open questions` into `00-brief.md`. A contract or schema change request blocks the task (`parallel.md` §4 step 5).

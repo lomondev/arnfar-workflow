@@ -120,7 +120,7 @@ Sensitive reads, exports, permission changes and money movements write an audit 
 
 ## 9. Proof
 
-- Run the scan on the files you changed: `bash <plugin-root>/tools/db-security-scan.sh <backend folder> <file>...`; without files it audits the whole folder. Exit 0 means none of its patterns matched, which is not the same as secure. Accept a finding only with `// db-scan: allow <reason>` on that line.
+- Run the scan on the files you changed: `bash <plugin-root>/tools/db-security-scan.sh <backend folder> <file>...`; without files it audits the whole folder. Exit 0 means no `BLOCK` pattern matched (`WARN` lines may still be printed), which is not the same as secure. Accept a finding only with `// db-scan: allow <reason>` on that line.
 - Tests through `app.handle`: another tenant's id → 404 for read, update and delete; a list never contains another tenant's row; `' OR 1=1 --` and `%` in every search and sort parameter change nothing (422 or an empty match); extra body fields (`hofId`, `status`) have no effect; the response has no unlisted field; a forced database error leaks no SQL or value in the response or the log line.
 - `bun audit` for known vulnerable packages.
 - A suspected leak or exposed secret: tell the owner at once, rotate the secret, keep the logs. Do not quietly fix and move on.

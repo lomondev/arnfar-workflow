@@ -4,10 +4,10 @@
 // Reads the coding tasks of plan-*.md and says which can start now (default) or the whole schedule (--waves).
 // Exit 0; 1 for a plan that cannot be scheduled (unknown id, cycle, duplicate id, no tasks); 2 for bad arguments.
 // Runs on node or bun. It changes nothing.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-const KEYS = new Set(["id", "agent", "model", "depends-on", "skills", "references", "files", "touch", "read-also", "reuse", "inputs", "tests", "review", "owed", "probe", "done-when", "done-file"]);
+const KEYS = new Set(["id", "agent", "model", "database", "depends-on", "skills", "references", "files", "touch", "read-also", "reuse", "inputs", "tests", "review", "owed", "probe", "done-when", "done-file"]);
 const AGENTS = new Set(["database", "backend", "frontend", "mobile"]);
 const ID = /\b(?:be|fe|mobile)(?:-[a-z0-9]+)*?-\d+\b/g;
 
@@ -27,19 +27,25 @@ for (let i = 0; i < args.length; i++) {
   const a = args[i];
   if (a === "--worktrees") opts.worktrees = true;
   else if (a === "--waves") opts.waves = true;
-  else if (a === "--done" || a === "--running" || a === "--reviewing" || a === "--blocked") opts[a.slice(2)] = (args[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  else if (a === "--max") opts.max = Number(args[++i]);
+  else if (a === "--done" || a === "--running" || a === "--reviewing" || a === "--blocked") {
+    // An empty list is written as nothing at all (`--done --running be-2`): the next flag is not an id.
+    const next = args[i + 1];
+    const list = next === undefined || next.startsWith("--") ? "" : args[++i];
+    opts[a.slice(2)] = list.split(",").map((s) => s.trim()).filter(Boolean);
+  } else if (a === "--max") opts.max = Number(args[++i]);
   else if (!a.startsWith("-") && !folder) folder = a;
   else usage(`unknown argument ${a}`);
 }
 if (!folder || !existsSync(folder)) usage("no handoff folder");
+if (!statSync(folder).isDirectory()) usage(`not a folder: ${folder} (pass the handoff folder, not a plan file)`);
 if (!Number.isInteger(opts.max) || opts.max < 1) usage("--max needs a whole number of at least 1");
 
 function parsePlan(file) {
   const tasks = [];
   let task;
   let key;
-  for (const line of readFileSync(join(folder, file), "utf8").split("\n")) {
+  // \r?\n: a plan saved with Windows line ends used to give "no coding tasks".
+  for (const line of readFileSync(join(folder, file), "utf8").split(/\r?\n/)) {
     const start = line.match(/^\s*- task:\s*(.*)$/);
     if (start) {
       task = { file, title: start[1].trim(), fields: {} };
@@ -94,7 +100,8 @@ const tasks = planFiles
       probe: /^\s*yes/i.test(f.probe ?? ""),
       review: /^\s*yes/i.test(f.review ?? ""),
       alone: /\(runs alone\)/i.test(t.title),
-      depends: (f["depends-on"] ?? "").replace(/\([^)]*\)/g, " ").replace(/`/g, ""),
+      // `02-contract.md (approved)`: the status is kept. Dropped with the other bracketed notes, the gate opened on a draft.
+      depends: (f["depends-on"] ?? "").replace(/(\.md)`?\s*\(\s*(approved|done)\s*\)/g, "$1 $2").replace(/\([^)]*\)/g, " ").replace(/`/g, ""),
     };
   });
 if (tasks.length === 0) fail(`no coding tasks with an id in ${folder}/plan-*.md`);
@@ -167,7 +174,10 @@ function conflict(a, b) {
 function statusOf(name) {
   const path = join(folder, name);
   if (!existsSync(path)) return undefined;
-  return readFileSync(path, "utf8").match(/^---\n[\s\S]*?^status:\s*(\S+)/m)?.[1] ?? "none";
+  // Only the front matter counts. A `status: approved` line in the body (an example, a field list)
+  // used to open the gate of a file whose own front matter had no status.
+  const front = readFileSync(path, "utf8").match(/^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/)?.[1] ?? "";
+  return front.match(/^status:[ \t]*(\S+)/m)?.[1] ?? "none";
 }
 
 const reviewing = new Set(opts.reviewing);
@@ -179,7 +189,9 @@ function usableInReview(t, dep) {
 /** What `t` still waits for. In a simulation the done files of later tasks do not exist yet, so they are not asked for. */
 function waiting(t, done, simulate) {
   const out = t.needs.filter((n) => !done.has(n) && !usableInReview(t, byId.get(n)));
-  out.push(...t.missingPlans.map((p) => `${p} (not written)`));
+  // A plan that is not written yet holds the task now, but not the forecast: `plan-be done` may be written
+  // before plan-be exists (parallel.md §3), and --waves used to end in "nothing can start" for such a plan.
+  if (!simulate) out.push(...t.missingPlans.map((p) => `${p} (not written)`));
   if (t.unread) out.push(`unreadable depends-on text "${t.unread}"`);
   for (const h of t.handoffs) {
     if (simulate) continue;
@@ -192,7 +204,8 @@ function waiting(t, done, simulate) {
 
 function schedule(done) {
   const waves = [];
-  const finished = new Set(done);
+  // A task under review is written: the forecast counts it as finished (it used to end in "nothing can start").
+  const finished = new Set([...done, ...reviewing]);
   while (finished.size < tasks.length) {
     const { start, hold } = pick(finished, new Set(), new Set(), true);
     if (start.length === 0) fail(`nothing can start: ${hold.map(([t, why]) => `${t.id} ${why}`).join("; ")}`);
@@ -226,6 +239,8 @@ const line = (t) => `${t.id} ${t.agent} model=${t.model} review=${t.review ? "ye
 if (opts.waves) {
   const before = [...new Set(tasks.flatMap((t) => t.handoffs.filter((h) => /^0[0-2]-/.test(h.name)).map((h) => `${h.name}${h.status ? ` ${h.status}` : ""}`)))];
   if (before.length) console.log(`Needs before the run: ${before.join(", ")}`);
+  const unwritten = [...new Set(tasks.flatMap((t) => t.missingPlans))];
+  if (unwritten.length) console.log(`Not written yet: ${unwritten.join(", ")} (its tasks are not in this schedule; run --waves again when it is written)`);
   const waves = schedule(opts.done);
   waves.forEach((w, i) => console.log(`Wave ${i + 1}: ${w.map((t) => `${t.id} (${t.agent}, ${t.model})`).join("  |  ")}`));
   console.log(`${tasks.length} tasks in ${waves.length} waves, ${opts.worktrees ? "with worktrees" : "one writer per area"}, at most ${opts.max} at once`);

@@ -14,3 +14,5 @@ jobs:
         run: bash tools/check-plugin.sh
       - name: Shell syntax
         run: for f in tools/*.sh hooks/*.sh; do bash -n "$f"; done
+      - name: Shell lint
+        run: shellcheck -S warning tools/*.sh hooks/*.sh

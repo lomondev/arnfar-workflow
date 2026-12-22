@@ -6,9 +6,10 @@ Read this when a plan command writes tasks and before you launch any sub-agent. 
 
 1. **The platform.** In Arnfar platform mode `sdlc.md` §2 wins (`arnfar-platform` §5); this file fills only what it leaves open.
 2. **The user's `models:` line** in `AGENTS.md`, per stage `{ brief, coding, review }`:
-   - a model name (`sonnet`, `opus`, `fable`, `haiku` or a full id): always that model for the stage; the table below is not used.
+   - a model name (`sonnet`, `opus`, `fable`, `haiku` or a full id): always that model for the stage; the table below is not used, and neither is the step up after a failed round (§2): the hook sets a launch on any other model, higher ones included, back to the named one. A sub-agent launch takes aliases only, so a full id runs as the alias of its family, which is the newest model of that family. To hold a family on one version, set `ANTHROPIC_DEFAULT_<FAMILY>_MODEL` in the environment, not here.
    - `inherit`: pass no `model`; the agent runs on this chat's model.
    - `auto`, or the key missing: the table below. This is the default.
+   The same keys written as a block (`models:` alone on its line, then indented `coding: opus` lines) are read the same way.
 3. **The task's `model:` line**, chosen from the table by the plan command.
 
 The agents themselves say `model: inherit`, so an agent launched with no `model` runs on this chat's model. That is what `inherit` relies on, and why every other case must pass the model of the task's line.
@@ -32,7 +33,7 @@ A stage maps to agents like this: `brief` is `designer` and `contract`; `coding`
 Rules that go with the table:
 - **`review: yes` and `opus` go together.** A coding task whose `review:` is yes for one of the reasons in the right-hand column is `opus`. A `sonnet` task with `review: yes` needs its reason in the `model:` line.
 - **Effort.** Pass `effort: high` with `opus` or `fable` on a coding task raised by the right-hand column, and on every review. Otherwise pass no effort (in Arnfar platform mode `arnfar-platform` §5 gives the effort of every row).
-- **Never below the table for a gate.** A review never runs on `sonnet` or `haiku` unless the user's `models.review` names it. If the model the table gives cannot run, move up or sideways and say so in one line (`fable` to `opus`, `sonnet` to `opus`); never move down, and a review that cannot run on its model stops.
+- **Never below the table for a gate.** A review never runs on `sonnet` or `haiku` unless the user's `models.review` names it. If the model the table gives cannot run, move up or sideways and say so in one line (`fable` to `opus`, `sonnet` to `opus`); never move down, and a review that cannot run on its model stops. `fable` to `opus` needs one more thing, because the hook (§4) raises an `opus` launch back to `fable`: launch on `opus` only after a launch on `fable` failed because the model cannot run, and add the line `model-fallback: opus (<the error in a few words>)` to the prompt. That line excuses `opus` for `fable` and nothing else.
 - **One step up after a failure.** A task that fails its fix round on `sonnet` is launched again on `opus` with the findings (a new agent, since a resume keeps the old model), and `plan-notes.md` records it. A task on `opus` that fails twice goes to the user.
 - **Planning runs in this chat**, on this chat's model: the plan commands cannot switch it. When a feature fires the Grill, has a contract several repos consume, or an open design, and this chat is on a model below `opus`, say so once before planning and suggest `/model opus` or `/model fable`; then plan on whatever the user keeps.
 
@@ -46,7 +47,7 @@ A task carries one line:
 
 for example `model: opus (migration on a filled table)` or `model: sonnet (CRUD slice, copies suppliers)`. With a named model or `inherit` in `models:`, the line says so instead: `model: inherit (models.coding)`.
 
-When you launch the agent, pass the first word of that line as the `model` argument (nothing for `inherit`), and `effort: high` where §2 says so. Plan review (`/review-standards plan`, check 13) fails a coding or handoff task without a `model:` line, a model outside this list, and a task whose `review: yes` reason is in the right-hand column but whose model is `sonnet` with no reason given.
+When you launch the agent, pass the first word of that line as the `model` argument (nothing for `inherit`; for a full id, the alias of its family), and `effort: high` where §2 says so. Plan review (`/review-standards plan`, check 13) fails a coding or handoff task without a `model:` line, a model outside this list, and a task whose `review: yes` reason is in the right-hand column but whose model is `sonnet` with no reason given.
 
 Hosts other than Claude Code use their own model names: map `sonnet` to the host's standard coding model, `opus` to its strongest general model and `fable` to its strongest reasoning model, or pass none when the host cannot choose per agent (the tool-mapping file of the host says which).
 
@@ -61,6 +62,7 @@ Hosts other than Claude Code use their own model names: map `sonnet` to the host
 | no `model` and no `model:` line (work with no plan) | sets the left column of §2, or the right column when the prompt has one of its words (money, permission, tenant, lock, a filled table, events, ...), and says which word |
 | a `model` below that choice (a review on `sonnet`, a `model: opus` task launched on `sonnet`) | raises it |
 | a `model` equal or above | nothing: it never lowers a model, so the step up after a failed round stays |
+| `opus` where the choice is `fable`, and the prompt has a `model-fallback: opus (...)` line | nothing: the declared fallback of §2. Without the line it raises to `fable` |
 
 How the change reaches the launch depends on the permission mode:
 - default, accept edits, plan, bypass: the launch is rewritten in place and a one-line note says so (`arnfar-workflow: backend agent set to opus (effort high): ...`).

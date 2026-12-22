@@ -495,6 +495,9 @@ export const register: Register = on => {
     const r = await next(e)
     // Hide lasts until the next session or reload; the band always comes back.
     await update($, isHidden, () => false).catch(() => undefined)
+    // $.state outlives a reload. A git refresh cut off by one (or by the app closing) left this flag set,
+    // and every later refresh, the Refresh button included, returned at once: the branch never changed again.
+    await update($, isGitBusy, () => false).catch(() => undefined)
     await $.command.register({ name: 'tracker-reset', description: 'Reset the work-tracker counters' })
     await $.command.register({ name: 'band', description: 'Show or hide the work-tracker band (terminal: ctrl+x b)' })
     await $.command.register({ name: 'board', description: 'Open the work board: tasks, errors, tokens and git' })

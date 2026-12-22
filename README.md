@@ -22,7 +22,7 @@ Test results and the facts each host setup rests on are in [`docs/hosts.md`](doc
 | Database | `database-design` (keys, relations, indexes, growth, other stores, a read-only audit query) and `database-security` (SQL injection, leaks, roles, row level security, encryption), with `tools/db-security-scan.sh` run on each backend change. They lower the risk of a leak; they cannot rule one out |
 | Stack skills | `backend-*`, `frontend-*`, `nextjs-standard`, `tanstack-query`, `expo-app`, `zod-schema`, `zustand-store`, `structured-logging`, `github-flow`, `ponytail`, `ponytail-review` and others (40 skills in total) |
 | Sub-agents | `designer`, `contract`, `database`, `backend`, `frontend`, `mobile`, one per kind of file (who writes what: [`parallel.md`](skills/agent-workflow/references/parallel.md) §1). Bundled for Claude Code; for Codex and Cursor they are installed once with `tools/install-agents.sh` (see Install). Without them plans run with `Execution: inline` |
-| Tools | `tools/resolve-skill.sh` (finds a skill, nearest copy first), `tools/check-plugin.sh` (static checks), `tools/build-hosts.sh` (generates per-host agent files), `tools/install-agents.sh` (opt-in install of agents for Codex and Cursor), `tools/handoff-status.sh` (status of handoff files for `/team-status`) |
+| Tools | `tools/resolve-skill.sh` (finds a skill, nearest copy first), `tools/check-plugin.sh` (static checks), `tools/build-hosts.sh` (generates per-host agent files), `tools/install-agents.sh` (opt-in install of agents for Codex and Cursor), `tools/handoff-status.sh` (status of handoff files for `/team-status`), `tools/health-check.sh` (one maintenance report: every check, and with `--live` which model each alias runs on today; [`docs/maintenance.md`](docs/maintenance.md)) |
 | Mods | `mods/work-tracker`: a separate Claude Code plugin in the same marketplace (`work-tracker@arnfar`). Status band above the prompt and a `/board` pane: tasks and their steps, tokens per task, git branches and PRs. `PROMPT.md` beside it rebuilds it from scratch. See `mods/work-tracker/README.md` |
 
 Skill lookup order: project folders (`.cursor/skills`, `.claude/skills`, `.agents/skills`, walking up from the repo), then `~/.cursor/skills`, `~/.agents/skills`, `~/.claude/skills`, then this plugin's `skills/`. The nearest copy wins whole, with no merging, so a project can override any skill.
@@ -40,7 +40,7 @@ claude plugin install arnfar-workflow@arnfar
 
 `--scope user` (default) installs for every project on your machine, `--scope project` shares it through the repository's `.claude/settings.json`, and `--scope local` limits it to one repository on your machine.
 
-The plugin ships a SessionStart hook. A `user` install applies the workflow rule in every workspace that has an `AGENTS.md` with `repos:` (written by `/project-profile`); any other folder gets a one-line notice per session instead of the rule.
+The plugin ships a SessionStart hook. A `user` install applies the workflow rule in every workspace that has an `AGENTS.md` with `repos:` (written by `/project-profile`); any other folder gets a one-line notice per session instead of the rule. On Claude Code the rule is sent as two hooks (`session-start.sh --part 1` and `--part 2`): the host keeps at most 10,000 characters of one hook's text and shows only a preview of a longer one ([`docs/hosts.md`](docs/hosts.md)).
 
 If you used the earlier setup that loaded `~/.cursor/rules/agent-workflow.mdc` from `~/.claude/CLAUDE.md`, remove that import after installing; otherwise the rule is loaded twice.
 
@@ -149,8 +149,9 @@ cursor/agents/         generated: Cursor agent files
 agent-refs/            files the designer agent reads
 hooks/                 SessionStart hook and one hook file per host
 mods/work-tracker/     separate Claude Code mod (band + work board), own plugin.json, tests and PROMPT.md
-tools/                 resolve-skill.sh, check-plugin.sh, build-hosts.sh, install-agents.sh, handoff-status.sh
+tools/                 resolve-skill.sh, check-plugin.sh, health-check.sh, build-hosts.sh, install-agents.sh, handoff-status.sh
 docs/hosts.md          host facts and test status
+docs/maintenance.md    health check, model policy, change record
 ```
 
 `<plugin-root>` in any skill is this repository's root folder; the session-start hook prints its real path.
@@ -159,7 +160,8 @@ docs/hosts.md          host facts and test status
 
 ```bash
 bash tools/build-hosts.sh       # regenerate agents/, codex/agents/, cursor/agents/ after editing agents-src/
-bash tools/check-plugin.sh      # static checks: skill names, referenced paths, JSON, leftovers, stale generated files
+bash tools/check-plugin.sh      # checks: skill names, referenced paths, JSON, stale generated files, and the hooks and tools on sample input
+bash tools/health-check.sh      # all of the above plus shellcheck, both manifests and the work-tracker tests, as one report
 claude plugin validate .        # Claude Code manifest check
 ```
 
