@@ -8,7 +8,9 @@
 #   --log <file>: with --live, a line "date<TAB>alias<TAB>previous id<TAB>current id" is appended when an alias
 #           runs on another id than the last line of that file says (the first run records every alias).
 # One line per check: PASS | FAIL | SKIP | INFO <check>: <detail>. Exit 1 on any FAIL, 2 on a bad argument.
+# A file above 95 percent of a size limit is an "INFO plugin checks: headroom: ..." line, not a failure.
 # Run it before a release, after a Claude Code update, and on a schedule (docs/maintenance.md).
+start="$PWD"  # a --log path that is not a full path is meant from here, not from the plugin folder
 root="$(cd "${0%/*}/.." && pwd -P)"; cd "$root" || exit 2
 live=""; log=""
 while [ $# -gt 0 ]; do
@@ -20,13 +22,31 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -z "$log" ] || [ -n "$live" ] || { echo "health-check.sh: --log needs --live" >&2; exit 2; }
+case "$log" in ''|/*) ;; *) log="$start/$log" ;; esac
 fail=0
 say() { printf '%-4s %s: %s\n' "$1" "$2" "$3"; [ "$1" != FAIL ] || fail=1; }
-# run <check> <command...>: PASS with the last output line, FAIL with the last five
+# run <check> <command...>: PASS with the last output line that is not a "WARN  " line. FAIL with the "FAIL  " lines
+# of the output (the first five, then how many more there are), or its last five lines when it has none, or the exit
+# code when it printed nothing else. A "WARN  " line (check-plugin.sh prints one for a file near its size limit) is shown
+# as INFO in both cases, so it never hides a FAIL line and is never lost on a pass.
 run() {
-  local name="$1" out; shift
-  if out="$("$@" 2>&1)"; then say PASS "$name" "$(printf '%s\n' "$out" | tail -1)"
-  else say FAIL "$name" "$(printf '%s\n' "$out" | tail -5 | tr '\n' ' ')"; fi
+  local name="$1" out rc=0 w n; shift
+  out="$("$@" 2>&1)" || rc=$?
+  if [ "$rc" = 0 ]; then say PASS "$name" "$(printf '%s\n' "$out" | grep -v '^WARN  ' | tail -1)"
+  else
+    n="$(printf '%s\n' "$out" | grep -c '^FAIL  ')"
+    w="$(printf '%s\n' "$out" | grep '^FAIL  ' | head -5 | tr '\n' ' ')"
+    [ "$n" -le 5 ] || w="$w(and $((n - 5)) more: run the check itself to see every FAIL line)"
+    [ -n "$w" ] || w="$(printf '%s\n' "$out" | grep -v '^WARN  ' | tail -5 | tr '\n' ' ')"
+    case "$w" in *[![:space:]]*) ;; *) w="exit code $rc, and it printed no line that says why" ;; esac
+    say FAIL "$name" "$w"
+  fi
+  # not in a pipe: say sets fail in this shell
+  while IFS= read -r w; do
+    case "$w" in 'WARN  '*) say INFO "$name" "${w#WARN  }" ;; esac
+  done <<RUN_EOF
+$out
+RUN_EOF
 }
 # limit <seconds> <command...>: the command's exit code, or 124 when it ran too long and was stopped.
 limit() {
@@ -42,10 +62,10 @@ limit() {
 
 echo "arnfar-workflow $(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' .claude-plugin/plugin.json | head -1), $(date +%Y-%m-%d), $(uname -s), bash ${BASH_VERSION%%(*}"
 run "plugin checks" bash tools/check-plugin.sh
-syntax() { local f; for f in tools/*.sh hooks/*.sh skills/github-flow/scripts/*.sh; do bash -n "$f" || return 1; done; echo "$(ls tools/*.sh hooks/*.sh skills/github-flow/scripts/*.sh | wc -l | tr -d ' ') scripts parse"; }
+syntax() { local f; for f in tools/*.sh tools/checks/*.sh hooks/*.sh skills/*/scripts/*.sh; do bash -n "$f" || return 1; done; echo "$(ls tools/*.sh tools/checks/*.sh hooks/*.sh skills/*/scripts/*.sh | wc -l | tr -d ' ') scripts parse"; }
 run "shell syntax" syntax
 if command -v shellcheck >/dev/null 2>&1; then
-  lint() { shellcheck -S warning tools/*.sh hooks/*.sh && echo "no warnings in tools/ and hooks/"; }
+  lint() { shellcheck -S warning tools/*.sh tools/checks/*.sh hooks/*.sh skills/*/scripts/*.sh && echo "no warnings in tools/, hooks/ and skills/*/scripts/"; }
   run "shellcheck" lint
 else say SKIP "shellcheck" "not installed"; fi
 if command -v claude >/dev/null 2>&1; then

@@ -1,7 +1,7 @@
 ---
 name: database-design
 description: >-
-  How to design a PostgreSQL schema (Drizzle) that stays fast and correct as the data grows: access patterns and row estimates first, normalisation, primary keys (uuid, uuidv7, identity, composite), unique and composite "tuple" keys, relations (one-to-many, one-to-one, many-to-many, self-reference, polymorphic), foreign keys and ON DELETE, tenant-consistent composite foreign keys, CHECK and exclusion constraints, index choice, and the growth path (keyset pagination, rollups, partitioning, replicas, archiving) with safe online migrations. Use it before adding or reshaping a table, relation, key or index, when picking a data store, or when asked whether a design will scale, even if the user only says "design the database", "what keys should this have" or "this will get big".
+  PostgreSQL schema design (Drizzle) that stays fast and correct as data grows. Use before adding or reshaping a table, relation, key or index, changing a live table, picking a data store, or on "design the database", "what keys should this have", "this will get big". For syntax use backend-postgres.
 ---
 
 # Database design
@@ -142,10 +142,13 @@ State for each table: primary key and why; each unique rule; each relation with 
 
 ## Checklist
 
-- [ ] Access patterns and row estimates written, or listed as open questions
-- [ ] Every table has a primary key; every business uniqueness rule is in the database, led by the tenant
-- [ ] Every relation has a foreign key with a chosen `onDelete`, and an index that starts with its columns
-- [ ] Child tables of tenant data use composite tenant foreign keys, or the plan says why not
-- [ ] Rules a column can express are `NOT NULL` or `check`
-- [ ] Every index serves a named query; none is a left prefix of another without a reason
-- [ ] Growth and sensitive columns are stated
+- [ ] Access patterns and row estimates written, or listed as open questions, never invented (section 1)
+- [ ] No fact stored twice unless a measured query needs it and the plan says what keeps the copy correct; no `jsonb` for money, tenant ids, statuses, references or anything filtered or summed (section 2)
+- [ ] Every table has a primary key (not a natural key, never `ctid`; a `bigint` identity key is never exposed); every business uniqueness rule is in the database, led by the tenant (sections 3, 4)
+- [ ] A unique key handles case (`lower(...)`), voided rows (a partial index) and `NULL`s (`nullsNotDistinct`) where the rule needs it; a junction table is keyed on the pair and has the reverse index (section 4)
+- [ ] Every relation has a foreign key with a chosen `onDelete` (`restrict` for tenant, ledger and master data; `cascade` only for rows that cannot exist alone), and an index that starts with its columns; a one-to-one key is also unique (section 5)
+- [ ] No `type` + `id` pair in place of a foreign key: one nullable key per target and a `num_nonnulls` check; a tree has a cycle guard and a depth limit (section 5)
+- [ ] Child tables of tenant data use composite tenant foreign keys, or the plan says why not; their columns are `NOT NULL`, and the parent's `(tenant, id)` key is `unique()`, not `uniqueIndex()` (section 6)
+- [ ] Rules a column can express are `NOT NULL` or `check` (positive amounts, date order, status combinations); overlapping periods have an exclusion constraint; every constraint is named (section 7)
+- [ ] Every index serves a named query, in the order tenant, equality filters, sort, `id`; none is a left prefix of another without a reason (section 8)
+- [ ] Growth and sensitive columns are stated (section 9)

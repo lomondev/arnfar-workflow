@@ -1,11 +1,12 @@
 ---
 name: ui-audit
-description: "Audit a running web page or app in the browser for accessibility and mobile/responsive problems: contrast, control names, labels, focus, target size, reflow at 320 px, text spacing, color-only status, and how it follows the ui-design rules. Use when the user asks to check, review or audit a live or local page (for example 'check this page', 'is it accessible', 'does it work on mobile', 'check the cards and buttons'). Reads the rendered page; it does not edit code. For motion use motion-audit; for a written spec use ux-heuristics; a Figma file is out of scope."
+description: "Audit a running web page or app in the browser for accessibility and mobile/responsive problems. Use when asked to check, review or audit a live or local page ('check this page', 'is it accessible', 'does it work on mobile', 'check the cards and buttons'). For motion use motion-audit."
+argument-hint: "<url>"
 ---
 
 # UI audit (live page)
 
-Criteria and tiers come from `ui-design` `references/accessibility.md` (WCAG 2.2 rules, Blocker/Major) and `references/responsive.md` (widths, touch, layout). Read both first. A design system on the page's project wins over their team defaults. Motion belongs to `motion-audit`; run it as well when the user asks about animation.
+Criteria and tiers come from `ui-design` `references/accessibility.md` (WCAG 2.2 rules, Blocker/Major) and `references/responsive.md` (widths, touch, layout). Read both first. A design system on the page's project wins over their team defaults. Motion belongs to `motion-audit`; run it as well when the user asks about animation. Reads the rendered page; it does not edit code. For motion use motion-audit; for a written spec use ux-heuristics; a Figma file is out of scope.
 
 ## Before you start
 - Use the browser pane. If the page shows a sign-in, ask the user to sign in themselves in the pane. Never type a password, even one pasted in chat, unless your instructions allow it for the user's own local or test environment.
@@ -78,3 +79,16 @@ Contrast from the script ignores images, gradients and alpha colors: treat those
 - Craft (advisory): a table of id, count, selector and fix in one line; or `none found`; or `not checked: reason`.
 - `Not checked:` screen reader behavior, real devices, states not reached, backgrounds the script cannot measure.
 - A line on what the audit cannot show: whether the page is easy to use, and how Lao text reads in a screen reader.
+
+## Review checklist
+
+For a code review: the rules above that a diff can break. Each line names its step. The audit itself follows Steps.
+
+- [ ] Step 1: every icon button and image-only link has an accessible name, every image an `alt`, every input a label tied to it; `<html>` has `lang`; no skipped heading level; no clickable `div` without a role (Steps)
+- [ ] Step 2b: no text under the body size (the project's rule, for example 16 px for Lao), also in a library component that sets its own size: a small button or toggle, a tooltip, a chip, a table cell (Steps)
+- [ ] Step 3: no control under 24 by 24 CSS px (Blocker); on a phone-first screen no main control under 44 by 44 (Major, team default) (Steps)
+- [ ] Step 5: focus is visible on each control, follows reading order and is not hidden behind a fixed bar; an opened dialog takes and returns focus; Escape closes overlays; no ancestor with `overflow` other than `visible` clips the focus ring (Steps)
+- [ ] Step 6: status, errors and selection carry text or an icon, not color alone; a swipe or drag action has a tap alternative (Steps)
+- [ ] Step 7: a fixed header, bottom bar or toast does not cover the last content or a focused field (Steps)
+- [ ] Steps 2 and 4: contrast (text 4.5:1, large text 3:1, component parts 3:1), sideways scrolling at 320 px and text clipped under the 1.4.12 spacing are measured on the rendered page; with no measured result they are `not checked`, not a pass (Steps, Report)
+- [ ] Step 9: a craft pattern (C1 to C20) never counts toward pass or fail and is not a severity tier (Steps)

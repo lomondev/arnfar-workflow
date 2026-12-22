@@ -1,0 +1,16 @@
+{
+  "name": "fieldsales-web",
+  "private": true,
+  "scripts": { "dev": "next dev", "build": "next build", "typecheck": "tsc --noEmit" },
+  "dependencies": {
+    "@tanstack/react-query": "5.90.2",
+    "@untitledui/icons": "0.0.19",
+    "next": "16.0.3",
+    "next-intl": "4.4.0",
+    "react": "19.2.0",
+    "react-aria-components": "1.13.0",
+    "react-dom": "19.2.0",
+    "tailwindcss": "4.1.16"
+  },
+  "devDependencies": { "@types/react": "19.2.2", "typescript": "5.9.3" }
+}

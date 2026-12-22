@@ -1,7 +1,7 @@
 ---
 name: backend-standard
 description: >-
-  The hub skill for Arnfar backends on Bun + Elysia 1.4 + Drizzle + PostgreSQL: the layers (route, controller, use case, entity, repository), the src/ layout of arnfar-dev-template, the startup order (Vault, publisher, database, routes), manual DI, the new-module checklist, tests with bun:test fakes, and the layer-boundary smells a review looks for. Use it whenever you structure or change an Arnfar backend, decide which layer logic belongs in, place a shared helper, add a module or route, or check layer boundaries, even when the user only says "where should this go", "add an endpoint", "clean architecture" or shows a file under backend/src. Names the sibling skills for CRUD, Drizzle, DTOs, errors, auth and events.
+  Hub for Arnfar backends on Bun + Elysia 1.4 + Drizzle + PostgreSQL (layers, layout, startup, tests). Use when structuring or changing a backend, adding a module or route, or working under backend/src, as in "where should this go", "add an endpoint", "clean architecture". Names the sibling skills.
 ---
 
 # Backend standard (Bun + Elysia + Drizzle)
@@ -164,16 +164,23 @@ Never copy a library function into the repo, and never edit `node_modules`. A li
 
 | Smell | Why it matters |
 |---|---|
-| Drizzle, `sql\`\`` or `db` outside `infrastructure/` and `database/` (new code) | rules and queries tangle; tenant filters get missed |
-| Business rule in a route or controller | cannot be tested without HTTP; duplicated across routes |
-| Elysia types (`Context`, `set`, `t`) in a use case or entity | the core depends on the framework |
+| Drizzle, `sql\`\`` or `db` outside `infrastructure/` and `database/` (new code) | rules and queries tangle; tenant filters get missed (section 1) |
+| Business rule in a route, controller, repository or client | cannot be tested without HTTP; duplicated across routes (section 1) |
+| Elysia types (`Context`, `set`, `t`) in a use case, entity or DTO file; a framework import in `core/errors/` | the core depends on the framework (section 1) |
+| A use case that imports a `Drizzle...Repository` class; Drizzle types in a `domain/repositories/` interface | dependencies point inward only (section 1) |
+| An entity with a public constructor, a mutator that changes it in place, I/O, or `Date.now()` inside a rule | invariants live in `create()`; pass the clock in (section 1) |
 | A logger in a repository | double logging; the boundary logs (`structured-logging`) |
 | Input in SQL text (`sql.raw`, `unsafe`, untagged template) | SQL injection (`database-security`) |
-| An error object or a Drizzle message logged | bound values, secrets and personal data in logs |
+| An error object or a Drizzle message logged | bound values, secrets and personal data in logs (`database-security` section 5) |
 | A raw error, Postgres message or stack in a response | leaks schema and data (`backend-error-validation`) |
-| A query on tenant data without its `hof_id` / `com_id` / `branch_id` filter | cross-tenant read or write |
-| Tenant or user id taken from a header without the tenant guard, or defaulted (`?? "system"`) | forged tenant, unattributed writes |
-| A static import of `database` before Vault loads | wrong or missing credentials at startup |
-| `throw new Error(...)` for an expected outcome | becomes a 500; use a typed error |
+| A query on tenant data without its `hof_id` / `com_id` / `branch_id` filter | cross-tenant read or write (section 1) |
+| Tenant or user id taken from a header without the tenant guard, or defaulted (`?? "system"`) | forged tenant, unattributed writes (section 4) |
+| A static import of `database` or of a route module in `index.ts`, or in any module loaded before Vault | wrong or missing credentials at startup (section 3) |
+| `throw new Error(...)` for an expected outcome | becomes a 500; use a typed error (`backend-error-validation`) |
 | An event published before the transaction commits | consumers act on data that may roll back (`backend-events`) |
 | Money summed with `parseFloat` or JS numbers | rounding drift in a ledger (`backend-postgres`) |
+| A file in the wrong layer folder (a module call outside `infrastructure/clients/`) or off the naming of section 2; a test not beside its source | sections 1, 2 |
+| A new use case or route without its test: fakes built from the interface, `app.handle` per guard and per error status of the contract | sections 5, 6 |
+| A test that opens a database whose name does not end in `_test` | never a shared dev database (section 6) |
+| A library function copied into the repo, an edit under `node_modules`, or a new helper where `src/core`, `src/lib`, `presentation/http/` or `@arnfar-platform/shared` has one | section 7 |
+| A new route module not registered in `index.ts` by dynamic import; a migration applied to a shared database | section 5 |

@@ -9,9 +9,10 @@ shopt -u patsub_replacement 2>/dev/null
 # replaces a longer one by a 2,000 character preview and a file path it does not tell the model to read
 # (measured on 2.1.355, docs/hosts.md). The rule has been longer than that since 0.8.0, and a session then got
 # sections 0 and 1 only. Each hook's text is measured on its own, so the rule goes out as two hooks: part 1 the
-# sections that fit in $max, part 2 the rest. Without --part the whole rule is printed (Cursor, Codex).
+# sections that fit in $limit together with the header of part 1, part 2 the rest. Without --part the whole rule
+# is printed (Cursor, Codex).
 part=""; [ "${1:-}" = "--part" ] && part="${2:-}"
-max=9000
+limit=10000
 root="$(cd "${0%/*}/.." && pwd -P)"
 f="$root/skills/agent-workflow/SKILL.md"
 [ -f "$f" ] || exit 0
@@ -37,16 +38,27 @@ elif grep -qs '^repos:' "$ws/AGENTS.md" "$ws/CLAUDE.md"; then
   # Section 0 defines the placeholder, so only the text after it gets the real path.
   head="${body%%$'\n'## 1.*}"; rest="${body#"$head"}"
   text="$head${rest//<plugin-root>/$root}"; short=""
+  # Section 7 (team mode) says of itself that it applies only with a team: block, so without one it is not sent.
+  grep -qs '^team:' "$ws/AGENTS.md" "$ws/CLAUDE.md" || text="$(printf '%s\n' "$text" | awk '/^## /{skip = ($0 ~ /^## 7\. /)} !skip')"
   if [ -z "$part" ]; then
     ctx="Plugin root: $root"$'\n\n'"$text"
   else
+    names() { printf '%s\n' "$1" | sed -n 's/^## \([0-9][0-9a-z]*\)\..*/\1/p' | tr '\n' ' ' | sed 's/ $//'; }
+    # Room for the sections of part 1: $limit less the header of part 1. The header holds the plugin folder path
+    # and names every section once, whichever part a section lands in, so its length is known before the split
+    # (this form is one character longer than the real one). A fixed 9,000 left part 1 short under a long path:
+    # section 3 then moved to part 2, which went over the limit from a path of 173 characters on.
+    hdr="Plugin root: $root"$'\n\n'"arnfar-workflow rule, part 1 of 2: sections $(names "$text"). Sections  are in a second session-start note; the two notes together are the rule, in whatever order they arrive."$'\n\n'
+    max=$((limit - ${#hdr}))
     # Whole sections only: a section goes to part 1 while the total stays within $max, every later one to part 2.
-    # length() counts bytes in some awks, which is never less than characters, so the limit holds either way.
+    # length() counts bytes in some awks, and so does ${#hdr} in a C locale. For a plain ASCII path that is the
+    # same number. A path with letters of several bytes is counted too long: part 1 stays within the limit, but
+    # section 3 moves to part 2 sooner, and part 2 then goes over the limit. With the rule text of 0.16.0 that
+    # happens from a path of 278 characters (or bytes, as above) on: sections 0 to 3 no longer fit in one part.
     cut() { printf '%s\n' "$text" | awk -v max="$max" -v want="$1" '
       function flush() { if (sec == "") return; if (!late && used > 0 && used + length(sec) > max) late = 1
         if (late) b = b sec; else { a = a sec; used += length(sec) }; sec = "" }
       /^## / { flush() } { sec = sec $0 "\n" } END { flush(); printf "%s", (want == 1 ? a : b) }'; }
-    names() { printf '%s\n' "$1" | sed -n 's/^## \([0-9][0-9a-z]*\)\..*/\1/p' | tr '\n' ' ' | sed 's/ $//'; }
     one="$(cut 1)"; two="$(cut 2)"
     case "$part" in
       1) if [ -n "$two" ]; then
@@ -58,7 +70,7 @@ elif grep -qs '^repos:' "$ws/AGENTS.md" "$ws/CLAUDE.md"; then
     esac
   fi
 else
-  ctx="Plugin root: $root. arnfar-workflow is installed but this folder has no AGENTS.md with repos:, so the workflow rule was not loaded. For feature work here run /arnfar-workflow:project-profile first (then /arnfar-workflow:project-scaffold for an empty repo); the full rule is the skill arnfar-workflow:agent-workflow."
+  ctx="Plugin root: $root. arnfar-workflow is installed but this folder has no AGENTS.md with repos:, so the workflow rule was not loaded. For feature work here run /arnfar-workflow:project-profile first (then /arnfar-workflow:project-scaffold for an empty repo); the full rule is the skill arnfar-workflow:agent-workflow. project-profile detects no desktop repo: for work on a desktop app (a folder with src-tauri/tauri.conf.json, or electron in package.json) run /arnfar-workflow:plan-desktop instead, which finds the app and writes AGENTS.md only after the user's yes."
 fi
 # The short notices are one hook's text: part 2 has nothing to add to them.
 [ -z "$short" ] || [ -z "$part" ] || [ "$part" = 1 ] || exit 0

@@ -1,11 +1,11 @@
 ---
 name: zod-schema
-description: "Zod 4 syntax and semantics for any TypeScript project: read BEFORE writing or editing any schema or validation code (forms, URL search params, API responses, server-action inputs, env/config). Trigger even without the word 'Zod': 'add validation to this field', 'make this optional', 'the default value isn't applying', 'defaultValues won't typecheck', 'fix this validation error'. Also when a schema is copied from docs, migrated or AI-generated — assume Zod 3 syntax until checked. Covers .default() vs .prefault() vs .catch(), z.input vs z.output and the v3→v4 rename table. Syntax only; binding to a form stays with the repo's form code (react-hook-form in older Arnfar modules)."
+description: "Zod 4 syntax and semantics for TypeScript repos with zod. Use before writing or editing a schema or validation code, migrating from Zod 3, or on 'add validation to this field', 'make this optional', 'the default value isn't applying', 'defaultValues won't typecheck', 'fix this validation error'."
 ---
 
 # Zod 4 — Schema Rules
 
-Zod 4 is the current major (`zod@4`). The package root `"zod"` is v4; `"zod/v3"` exists only for legacy compat and should never appear in new code.
+Zod 4 is the current major (`zod@4`). The package root `"zod"` is v4; `"zod/v3"` exists only for legacy compat and should never appear in new code. When a schema is copied from docs, migrated or AI-generated — assume Zod 3 syntax until checked.
 
 This skill exists because Zod 4 kept the v3 *spelling* of several APIs while changing their *meaning*. Code that looks correct, compiles in v3, and reads fine in review now behaves differently — most notably `.default()`. Silent behavior changes are far more expensive than syntax errors, so check semantics here before trusting a schema that "looks right."
 
@@ -195,3 +195,18 @@ Read the owning skill for the wiring; this skill only settles what the schema it
 ## Troubleshooting
 
 For a specific compiler or runtime error, load **`references/troubleshooting.md`** — it maps the exact error text to the cause and the fix.
+
+---
+
+## Checklist
+
+- [ ] Imports from `"zod"`, never `"zod/v3"`; `strict: true` in `tsconfig.json` (Core Invariants)
+- [ ] No `.default()` on a schema with a `.transform()` or a mutating check (`.trim()`, `.toLowerCase()`, `.toUpperCase()`): `.prefault()`; no `.default({})` on an object with inner defaults; no `as any` or `as never` on a default value (the `.default` / `.prefault` / `.catch` decision, Anti-patterns)
+- [ ] A field the API can send as `null` is `.nullable()` or `.nullish()`; `.default()` does not handle `null` (Handling `null` from an API)
+- [ ] A per-parse default is a function: `.default(() => new Date())` (Dynamic defaults)
+- [ ] A form schema has no `.default()`, `.transform()` or `z.coerce`; form state is typed `z.input`, not `z.infer`, where the two differ (`z.input` vs `z.output`)
+- [ ] No v3 spelling: `z.string().email()`, `{ message: }`, `required_error`, `z.nativeEnum`, `.strict()`, `.passthrough()`, `.merge()`, `z.record` with one argument, `z.coerce.boolean()`, `z.instanceof(File)`, `err.errors`, `err.format()`, `err.flatten()`, `.removeDefault()`, `.deepPartial()` (rename table)
+- [ ] `.refine()` on an object comes last, after `.extend()`, `.partial()`, `.pick()` and `.omit()` (rename table)
+- [ ] Update, patch and filter schemas are derived from the base schema with `.extend()`, `.partial()` or `.pick()`, never typed again (Core Invariants)
+- [ ] React Hook Form is typed `useForm<z.input<S>, unknown, z.output<S>>`; Zod is never downgraded for a resolver (Binding to the stack)
+- [ ] No `.catch()` on a create or update form field; no hardcoded English message: messages come through the schema factory (Anti-patterns)

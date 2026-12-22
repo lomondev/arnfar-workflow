@@ -17,12 +17,18 @@ grep -rIil 'codebase-memory\|search_graph\|trace_path' skills agents hooks/*.jso
 # 5 generated agent files are up to date
 bash tools/build-hosts.sh --check >/dev/null || bad "generated agent files are stale (run tools/build-hosts.sh)"
 # 6 JSON files parse
-for f in .claude-plugin/*.json .codex-plugin/plugin.json .cursor-plugin/plugin.json .agents/plugins/marketplace.json hooks/*.json; do
+for f in .claude-plugin/*.json .codex-plugin/plugin.json .cursor-plugin/plugin.json .agents/plugins/marketplace.json hooks/*.json mods/work-tracker/.claude-plugin/plugin.json; do
   python3 -c "import json,sys;json.load(open('$f'))" 2>/dev/null || bad "bad JSON $f"; done
-# 7 skill limits: description at most 1024 characters (the listing cuts at 1536), SKILL.md body under 500 lines, no skill named in a description that does not exist
+# 7 skill limits: description at most 1024 characters (the listing cuts at 1536), SKILL.md body under 500 lines, no skill named in a description that does not exist.
+#   The host lists every description in every session and cuts the list to a budget (Claude Code: 1% of the context window,
+#   long entries cut near 230 characters; Codex: 2% or 8,000 characters), so a description is at most 350 characters with its
+#   trigger ("Use when ...") inside the first 200, and all of them together stay under 14,500. A SKILL.md body over 22,000
+#   characters is longer than what Claude Code keeps of a skill after a context summary (5,000 tokens): move text to references/.
 python3 - <<'PY' || fail=1
 import os,re,sys
-bad=0; names=set(os.listdir('skills'))
+bad=0; names=set(os.listdir('skills')); total=0
+# still in the old long form: these five files are not edited until the owner says so (docs/maintenance.md)
+LONG=('expo-app','frontend-i18n','motion-audit','project-profile','project-scaffold')
 for n in sorted(names):
     s=open(f'skills/{n}/SKILL.md').read(); m=re.match(r'---\n(.*?)\n---\n',s,re.S)
     if not m: print(f'FAIL  skills/{n}/SKILL.md has no frontmatter'); bad=1; continue
@@ -31,8 +37,13 @@ for n in sorted(names):
     if not desc: print(f'FAIL  skills/{n}: no description'); bad=1
     if len(desc)>1024: print(f'FAIL  skills/{n}: description is {len(desc)} characters (max 1024)'); bad=1
     if len(s[m.end():].splitlines())>500: print(f'FAIL  skills/{n}: SKILL.md body over 500 lines'); bad=1
+    if len(s[m.end():])>22000: print(f'FAIL  skills/{n}: SKILL.md body is {len(s[m.end():])} characters (max 22000): move rare-case text to references/'); bad=1
+    total+=len(desc); t=re.search(r'Use (when|before|for)|Read (before|first)',desc)
+    if n not in LONG and len(desc)>350: print(f'FAIL  skills/{n}: description is {len(desc)} characters (max 350: what it covers, then "Use when ...")'); bad=1
+    if n not in LONG and (not t or t.start()>200): print(f'FAIL  skills/{n}: description has no "Use when" trigger in its first 200 characters'); bad=1
     for ref in re.findall(r'\buse ([a-z]+(?:-[a-z]+)+)\b',desc):
         if ref not in names: print(f'FAIL  skills/{n}: description points to missing skill {ref}'); bad=1
+if total>14500: print(f'FAIL  the skill descriptions total {total} characters (max 14500): the host cuts the listing'); bad=1
 # 8 every agent has name and description, and its name is its file name
 for f in sorted(os.listdir('agents-src')):
     s=open(f'agents-src/{f}').read(); m=re.match(r'---\n(.*?)\n---\n',s,re.S); fm=m.group(1) if m else ''
@@ -44,11 +55,40 @@ for f in os.listdir('agents-src'):
     if f'`{f[:-3]}`' not in t: print(f'FAIL  agent {f[:-3]} is not named in agent-workflow'); bad=1
 sys.exit(bad)
 PY
-# 10 every eval case has a prompt and at least one grader, and no TODO left
+# 10 every eval case has a prompt that is not empty, graders that each name their type, no TODO, a scaffold script that
+#    parses (a case with scaffold.sh or fixture/ needs a case.yaml that names the script) and one row in the Cases
+#    table of evals/README.md; a row of the Guards table is not a case row, every row of both tables is a case folder,
+#    and a case is in the Guards table exactly when its Kind says guard; the full-run line of that file gives the case
+#    and session counts; the regex graders pass their offline test
+en=0
+ecases="$(awk '/^## Cases/ { on = 1; next } /^## / { on = 0 } on && /^\| `/' evals/README.md 2>/dev/null)"
+eguards="$(awk '/^## Guards/ { on = 1; next } /^## / { on = 0 } on && /^\| `/' evals/README.md 2>/dev/null)"
 for c in evals/*/; do [ -d "$c" ] || continue; case "$c" in evals/results/) continue;; esac
-  [ -f "$c/prompt.md" ] && ls "$c"/graders/*.md >/dev/null 2>&1 || bad "eval case $c needs prompt.md and graders/*.md"
+  en=$((en+1)); c="${c%/}"
+  [ -s "$c/prompt.md" ] && ls "$c"/graders/*.md >/dev/null 2>&1 || bad "eval case $c needs prompt.md and graders/*.md"
+  for eg in "$c"/graders/*.md; do [ -f "$eg" ] || continue
+    grep -q '^type: [a-z]' "$eg" || bad "eval grader $eg has no type: line, so the eval tool cannot load it"
+  done
   grep -rqs '^TODO' "$c" && bad "eval case $c still has a TODO"
+  es=""; [ ! -f "$c/case.yaml" ] || es="$(sed -n 's/^ *scaffold_script: *//p' "$c/case.yaml" | head -1 | tr -d "\"'\r")"
+  if [ -n "$es" ]; then { [ -f "$c/$es" ] && bash -n "$c/$es" 2>/dev/null; } || bad "eval case $c: scaffold_script $es is missing or does not parse"
+  elif [ -e "$c/scaffold.sh" ] || [ -d "$c/fixture" ]; then bad "eval case $c has scaffold.sh or fixture/ and no case.yaml that names its scaffold_script, so --scaffold stages nothing"
+  fi
+  er="$(printf '%s\n' "$ecases" | grep -c "^| \`${c#evals/}\` |")"
+  [ "$er" = 1 ] || bad "eval case $c has $er rows in the Cases table of evals/README.md (wanted 1; a row of the Guards table does not count)"
+  eg="$(printf '%s\n' "$eguards" | grep -c "^| \`${c#evals/}\` |")"
+  case "$(printf '%s\n' "$ecases" | grep "^| \`${c#evals/}\` |" | head -1 | cut -d'|' -f3)" in
+    *guard*) [ "$eg" = 1 ] || bad "evals/README.md: the Kind of ${c#evals/} says guard and the Guards table has $eg rows for it (wanted 1)" ;;
+    *) [ "$eg" = 0 ] || bad "evals/README.md: ${c#evals/} has a row in the Guards table and its Kind does not say guard" ;;
+  esac
 done
+for er in $(printf '%s\n%s\n' "$ecases" "$eguards" | sed -n 's/^| `\([^`]*\)` |.*/\1/p' | sort -u); do
+  [ "$er" != results ] && [ -d "evals/$er" ] || bad "evals/README.md has a table row for \`$er\`, which is not a case folder"
+done
+grep -q "^# full run: $en cases x 3 runs x 2 arms = $((en*6)) sessions" evals/README.md || bad "evals/README.md: the full-run line must say $en cases x 3 runs x 2 arms = $((en*6)) sessions"
+if command -v node >/dev/null 2>&1 || command -v bun >/dev/null 2>&1; then
+  "$(command -v node || command -v bun)" evals/grader-regex-test.mjs >/dev/null 2>&1 || bad "evals/grader-regex-test.mjs fails: run it to see which regex grader takes a wrong answer or drops a right one"
+fi
 # 11 the model hook gives the model of references/models.md for sample launches (needs node or bun; skipped without)
 if command -v node >/dev/null 2>&1 || command -v bun >/dev/null 2>&1; then
   tmp="$(mktemp -d)"; printf 'repos:\n  backend: ./be\n' > "$tmp/AGENTS.md"
@@ -82,7 +122,7 @@ if command -v node >/dev/null 2>&1 || command -v bun >/dev/null 2>&1; then
   printf 'repos:\n  backend: ./be\nmodels: { review: fable }\n' > "$tmp/AGENTS.md"
   hm general-purpose          'read skills/review-standards/modes/code.md'       ''                  '"model":"fable","effort":"high"'
   printf 'repos:\n  backend: ./be\n' > "$tmp/AGENTS.md"
-  for m in code handoff ux; do
+  for m in code handoff security ux; do
     grep -q "Review mode: <plugin-root>/skills/review-standards/modes/$m.md" "skills/review-standards/modes/$m.md" || bad "review mode $m does not tell the launch to name its mode file, so the model hook cannot know the review"
     hm general-purpose "Review mode: /p/skills/review-standards/modes/$m.md\\nRead each listed file. Do not edit any file." ',"model":"sonnet"' '"action":"raise","agent":"review"'
   done
@@ -196,6 +236,10 @@ PY
 )" || bad "session-start.sh --part: $why"
 [ -z "$(CLAUDE_PROJECT_DIR="$ss/plain" bash hooks/session-start.sh --part 2)" ] || bad "session-start.sh --part 2 must print nothing where part 1 is the short notice"
 CLAUDE_PROJECT_DIR="$ss/plain" bash hooks/session-start.sh --part 1 | python3 -c "$get"'assert "project-profile" in c and "Task list" in c' 2>/dev/null || bad "session-start.sh: the short notice as part 1"
+# section 7 (team mode) is sent only where AGENTS.md has a team: block
+python3 -c 'import json,sys;c=json.load(open(sys.argv[1]))["hookSpecificOutput"]["additionalContext"];assert "## 7. Team mode" not in c and "## 6. Skill lookup" in c' "$ss/pw" 2>/dev/null || bad "session-start.sh: section 7 must be left out without a team: block (and section 6 kept)"
+printf 'repos:\n  backend: ./be\nteam:\n  backend: { owner: ann }\n' > "$ss/prof/AGENTS.md"
+CLAUDE_PROJECT_DIR="$ss/prof" bash hooks/session-start.sh --part 2 | python3 -c 'import json,sys;c=json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"];assert "## 7. Team mode" in c and len(c)<=10000' 2>/dev/null || bad "session-start.sh: with a team: block part 2 must hold section 7 and stay within 10,000 characters"
 [ "$(grep -c 'session-start.sh\\" --part [12]"' hooks/hooks.json)" = 2 ] || bad "hooks/hooks.json must run session-start.sh --part 1 and --part 2 (one hook would be cut at 10,000 characters)"
 # a project folder that is not an absolute POSIX path (relative, a Windows drive) must end, with the short notice:
 # the walk up to "/" never got there and the hook ran until the host's timeout. 10 seconds is the limit here.
@@ -245,4 +289,37 @@ nv="$(mktemp -d)"; nvs="$PWD/skills/github-flow/scripts/next-version.sh"
   out="$(bash "$nvs" 2>&1)"; [ $? = 1 ] && [ -z "$out" ]
 ) || bad "next-version.sh: wrong answer on this bash (${BASH_VERSION%%(*}): expected 1.3.0, then exit 1 with nothing to release"
 rm -rf "$nv"
+# 21 text contracts of the 0.16.0 files: names, line formats and limits that one file states and another relies on
+#    (a case that fails after a rewording means two files no longer agree: change both, then the case).
+#    A check file that does not parse fails here: sourced as it is, bash prints an error line, runs none of its
+#    cases and goes on, and the run ended with OK.
+for c in tools/checks/*.sh; do [ -f "$c" ] || continue
+  bash -n "$c" 2>/dev/null || { bad "check file $c does not parse, so none of its cases ran (bash -n $c)"; continue; }
+  # shellcheck source=/dev/null
+  . "$c"
+done
+# 22 health-check.sh shows a WARN line of a check as an INFO line, on a pass and beside a FAIL line. Before, a pass
+#    printed only the last line (no WARN was seen) and a failure printed the last five lines, which were all WARN
+#    lines once five files were near a limit: the FAIL line itself was not shown. A pass whose last line is a WARN
+#    line still gives its last other line, more than five FAIL lines are counted, and a failure that printed
+#    nothing but WARN lines gives its exit code.
+hc_got="$( (eval "$(sed -n '/^say() /p; /^run() {$/,/^}$/p' tools/health-check.sh)"
+  hc_t() { [ "$1" = 0 ] || echo 'FAIL  x is broken'; printf 'WARN  headroom: file %s is near its limit\n' a b c d e; [ "$1" != 0 ] || echo 'OK: passed'; return "$1"; }
+  hc_u() { echo 'OK: passed'; echo 'WARN  headroom: file a is near its limit'; }
+  hc_v() { printf 'FAIL  f%s\n' 1 2 3 4 5 6 7; return 1; }
+  hc_w() { echo 'WARN  headroom: file a is near its limit'; return 3; }
+  fail=0; run chk hc_t 0; echo "fail=$fail"; fail=0; run chk hc_t 1; echo "fail=$fail"
+  fail=0; run chk hc_u; echo "fail=$fail"; fail=0; run chk hc_v; echo "fail=$fail"; fail=0; run chk hc_w; echo "fail=$fail") 2>&1)"
+hc_want="$(echo 'PASS chk: OK: passed'; printf 'INFO chk: headroom: file %s is near its limit\n' a b c d e; echo 'fail=0'
+  echo 'FAIL chk: FAIL  x is broken '; printf 'INFO chk: headroom: file %s is near its limit\n' a b c d e; echo 'fail=1'
+  echo 'PASS chk: OK: passed'; echo 'INFO chk: headroom: file a is near its limit'; echo 'fail=0'
+  echo 'FAIL chk: FAIL  f1 FAIL  f2 FAIL  f3 FAIL  f4 FAIL  f5 (and 2 more: run the check itself to see every FAIL line)'; echo 'fail=1'
+  echo 'FAIL chk: exit code 3, and it printed no line that says why'; echo 'INFO chk: headroom: file a is near its limit'; echo 'fail=1')"
+[ "$hc_got" = "$hc_want" ] || bad "health-check.sh: run() must print a WARN line of a check as INFO and keep its FAIL lines in sight; on five samples it printed: $(printf '%s' "$hc_got" | tr '\n' '|')"
+# 23 the loop of check 21, run on a folder of two sample files: the one that does not parse is a FAIL line and the
+#    other one still runs
+cl="$(mktemp -d)"; printf 'if true; then\n' > "$cl/a.sh"; printf 'echo "ran b"\n' > "$cl/b.sh"
+cl_got="$( (fail=0; eval "$(sed -n '/^for c in tools\/checks\/\*\.sh; do/,/^done$/p' tools/check-plugin.sh | sed "s#tools/checks/\*\.sh#$cl/*.sh#")"; echo "fail=$fail") 2>&1 | tr '\n' '|')"
+case "$cl_got" in "FAIL  check file $cl/a.sh does not parse"*"|ran b|fail=1|") ;; *) bad "check-plugin.sh: the loop that sources tools/checks/*.sh must fail on a check file that does not parse and run the others; on two samples it printed: $cl_got" ;; esac
+rm -rf "$cl"
 [ $fail = 0 ] && echo "OK: plugin checks passed ($(ls skills | wc -l | tr -d ' ') skills)"; exit $fail

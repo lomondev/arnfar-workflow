@@ -1,6 +1,6 @@
 # Illustrations and animated images (Lottie, Rive, SVG, image files)
 
-Read when a screen needs an illustration, a hero image, a voucher or card picture, an empty-state picture or any animated image, or when you write an `Images:` line. A design system's own rules win (section 0 of `SKILL.md`). How to load and play a file belongs to the theme skill and the libraries the project already has. Source labels as in `motion-catalog.md`: `G` general practice, not verified; `none` no rule yet (ask the user, never invent a value).
+Read when a screen needs an illustration, a hero image, a voucher or card picture, an empty-state picture or any animated image, or when you write an `Images:` line. A design system's own rules win (section 0 of `SKILL.md`). A builder loads and plays a file as its agent prompt says, with the libraries the project already has. Source labels as in `motion-catalog.md`: `G` general practice, not verified; `none` no rule yet (ask the user, never invent a value).
 
 ## 1. Where the picture comes from
 An agent does not draw illustrations. A picture with depth, shading or a character style comes from a designer, the design system, or a file the user supplies. An agent may write only simple geometric SVG (a line, a basic shape, a plain icon from the project's icon set). When no file exists, the spec names a placeholder and lists the need under `Open questions`: what the picture shows, size, and who supplies it.

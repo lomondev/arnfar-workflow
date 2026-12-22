@@ -1,7 +1,7 @@
 ---
 name: parallel-sessions
 description: >-
-  Run the tasks of approved plans automatically as separate Claude Code sessions, in parallel where the plan's depends-on and files allow: the schedule from tools/plan-graph.mjs, launching in the desktop app or with headless claude, accepting each result, optional git worktrees (for sessions or sub-agents) so more than one task of the same area can run, and merging them back. Use it when the user asks to run tasks in separate or parallel sessions, to use worktrees, to run a plan in the background, or when AGENTS.md has parallel sessions auto, even if they only say "run them all at once".
+  Runs approved plan tasks as separate Claude Code sessions, optionally in git worktrees. Use when the user asks for separate or parallel sessions, worktrees or a plan run in the background, says "run them all at once", or AGENTS.md sets parallel sessions auto. Otherwise tasks run as sub-agents.
 ---
 
 # Parallel sessions
@@ -34,7 +34,7 @@ After approval, ask for the next tasks, passing what you know:
 node <plugin-root>/tools/plan-graph.mjs <handoff folder> --done be-1,fe-1 --running be-2 --reviewing be-3 --blocked fe-2
 ```
 
-Launch every `START` line in one step, never a `HOLD`. A task is `--done` only when section 5 accepted it. The waves are an estimate: start the next task when its `HOLD` clears, not when a whole wave ends. After a context summary, rebuild the four lists (`--done`, `--running`, `--reviewing`, `--blocked`) from the done files, `git log` and the running sessions.
+Launch every `START` line in one step, never a `HOLD`. A `VERIFY-AFTER-GROUP <ids>` line names a `Parallel` group: run `verify:` once when all its ids are done. A `SKIP` line names a task of an agent the tool does not schedule, and a `NOTE` line a `Parallel:` header it could not read: fix the plan. A task is `--done` only when section 5 accepted it. The waves are an estimate: start the next task when its `HOLD` clears, not when a whole wave ends. After a context summary, rebuild the four lists (`--done`, `--running`, `--reviewing`, `--blocked`) from the done files, `git log` and the running sessions.
 
 ## 3. The brief of one session
 

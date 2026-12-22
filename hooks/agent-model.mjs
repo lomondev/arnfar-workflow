@@ -4,8 +4,9 @@
 // choice does not depend on the orchestrator remembering to pass it.
 //
 // It acts only on this plugin's agents (designer, contract, database, backend,
-// frontend, mobile) and on /review-standards reviewers, and only when the launch
-// has no model or one below what the task needs. It never lowers a model.
+// frontend, mobile, desktop) and on /review-standards reviewers (handoff, code, ux,
+// security), and only when the launch has no model or one below what the task needs.
+// It never lowers a model, except to the one a `models:` line names for the stage.
 // Any doubt (unknown agent, unreadable input, platform mode, `inherit`) exits 0
 // with no output: the launch goes on exactly as it was written.
 //
@@ -26,10 +27,16 @@ const REWRITE_MODES = new Set(['default', 'acceptEdits', 'plan', 'bypassPermissi
 const RANK = { haiku: 0, sonnet: 1, opus: 2, fable: 3 }
 
 /** @type {Record<string, Stage>} */
-const STAGE = { designer: 'brief', contract: 'brief', database: 'coding', backend: 'coding', frontend: 'coding', mobile: 'coding' }
+const STAGE = { designer: 'brief', contract: 'brief', database: 'coding', backend: 'coding', frontend: 'coding', mobile: 'coding', desktop: 'coding' }
 
 // The right-hand column of the table in models.md, as words a task is written with.
-// Used only when the launch carries no `model:` line of a plan task.
+// Used only when the launch carries no `model:` line of a plan task, on the text `workText` leaves.
+// Database row: the words for money, tenant and `not null` columns raise only in a sentence that also
+// says existing data is changed; a new table that copies a sibling carries those columns and stays on `base`.
+const CHANGES = 'existing|filled|add(?:s|ed|ing)?\\b(?!\\s+(?:an?\\s+|the\\s+)?(?:new\\s+)?table\\b)|alter\\w*|chang(?:e[sd]?|ing)|backfill\\w*|drop\\w*|renam(?:e[sd]?|ing)'
+const COLUMNS = 'money|amount|tenant|hof_id|com_id|not null'
+// The rest of one sentence: up to a line end or a `.`, `!`, `?`, `;` that a space or the end follows.
+const SAME_SENTENCE = '(?:(?![.!?;](?:\\s|$))[^\\n])*?'
 /** @type {Record<string, { base: Model, up: Model, when: RegExp, why: string }>} */
 const TABLE = {
   designer: {
@@ -47,7 +54,11 @@ const TABLE = {
   database: {
     base: 'sonnet',
     up: 'opus',
-    when: /\b(already holds data|existing (data|rows|table)|filled table|backfill|not null|money|amount|tenant|hof_id|com_id|unique (rule|index|constraint)|not reversible|irreversible|drop (column|table)|rename (column|table)|lock|concurrent)\b/i,
+    when: new RegExp(
+      `\\b(?:already holds data|existing (?:data|rows|table)|filled table|backfill|unique (?:rule|index|constraint)|not reversible|irreversible|drop (?:column|table)|rename (?:column|table)|lock|concurrent)\\b` +
+        `|\\b(?:${CHANGES})\\b${SAME_SENTENCE}\\b(?:${COLUMNS})\\b|\\b(?:${COLUMNS})\\b${SAME_SENTENCE}\\b(?:${CHANGES})\\b`,
+      'i',
+    ),
     why: 'migration risk',
   },
   backend: {
@@ -68,6 +79,21 @@ const TABLE = {
     when: /\b(money|amount|balance|payment|price|permission|auth|log ?out|destructive|delete|void|app shell|theme|navigation blocker|state machine)\b/i,
     why: 'risky app code',
   },
+  desktop: {
+    base: 'sonnet',
+    up: 'opus',
+    when: /\b(money|amount|balance|payment|price|permissions?|auth|log ?out|destructive|delete|void|app shell|theme|navigation blocker|state machine|ipc|tauri(::| )commands?|capabilit\w+|csp|content security policy|updater|auto[- ]?updat\w+|keychain|keyring|credential\w*|(access|refresh|stored|saved|session|auth) (token|secret|password)s?|stronghold|(read|writ|sav)\w* (\w+ ){0,4}(files?|disk|folders?)|file ?system|(run|spawn|start|launch|execut)\w* (\w+ ){0,4}(process(es)?|binar(y|ies)|executables?)|shell (plugin|commands?)|asset protocol|remote domains?|dangerous\w+|security settings?|sidecar|child process)\b/i,
+    why: 'risky desktop code',
+  },
+}
+
+/**
+ * The launch text without what names a skill and not the work: the `skills:` line of a task block and
+ * every path that ends in `/SKILL.md` (`.../backend-auth/SKILL.md` is not auth work).
+ * @param {string} text
+ */
+function workText(text) {
+  return text.replace(/^[ \t]*skills:.*$/gm, ' ').replace(/\S*\/SKILL\.md/g, ' ')
 }
 
 /** @param {unknown} v @returns {Model | null} */
@@ -158,7 +184,7 @@ function isDeclaredFallback(text, given, want) {
 function agentOf(type, text) {
   const name = type.replace(/^arnfar-workflow:/, '')
   if (type.startsWith('arnfar-workflow:') && STAGE[name] !== undefined) return name
-  if (/review-standards\/modes\/(handoff|code|ux)\.md|\/(arnfar-workflow:)?review-standards (handoff|code|ux)\b/.test(text)) return 'review'
+  if (/review-standards\/modes\/(handoff|code|ux|security)\.md|\/(arnfar-workflow:)?review-standards (handoff|code|ux|security)\b/.test(text)) return 'review'
   return null
 }
 
@@ -205,9 +231,9 @@ function decide(input) {
   } else {
     const row = TABLE[agent]
     if (row === undefined) return null
-    const hit = row.when.exec(text)
+    const hit = row.when.exec(workText(text))
     want = hit
-      ? { model: row.up, effort: stage === 'coding' ? 'high' : null, reason: `${row.why}: "${hit[0].toLowerCase()}"` }
+      ? { model: row.up, effort: stage === 'coding' ? 'high' : null, reason: `${row.why}: "${hit[0].toLowerCase().slice(0, 60)}"` }
       : { model: row.base, effort: null, reason: `routine ${agent} work` }
   }
 

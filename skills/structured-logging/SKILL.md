@@ -1,8 +1,9 @@
 ---
 name: structured-logging
 description: >-
-  The Arnfar logging contract: the shape of every log line in every service, built on createLogger from @arnfar-platform/shared (Bun + Elysia backends, Next.js server code; Rust services mirror the names): field names, level policy, x-request-id propagation, the err object, redaction, event naming, what not to log. Read before writing, editing or reviewing any code that emits a log or reports an error, even when the user says only "add a console.log", "handle this error", "why can't I find this request in the logs" or "clean up these logs", and whenever code with console.log, console.error or ad-hoc string logging is touched: untyped logging drifts from the contract unless checked here. Tracing and metrics are out of scope.
-version: 2.0.0
+  Arnfar logging and x-request-id contract for all services (Bun + Elysia, Next.js server, Rust). Read before writing or reviewing code that logs, reports errors or touches console.log, as in "add a console.log", "handle this error", "why can't I find this request in the logs", "clean up these logs".
+metadata:
+  version: "2.0.0"
 ---
 
 # Structured Logging (Arnfar)
@@ -144,16 +145,20 @@ Services on `tracing` + `tracing-subscriber` use the JSON formatter and mirror t
 
 ## Verification checklist
 
-- [ ] Logs through the service's `log.ts` (`createLogger` from `@arnfar-platform/shared`, or the Next.js mirror); no new `console.log` / `console.error` in the diff
-- [ ] `module` and `env` bound once; `NODE_ENV=production` in deployed images, so lines are JSON
-- [ ] `request_id` on every in-request line, echoed on the response, forwarded on every outbound call and event
-- [ ] `actor_id` and tenant ids on every line written after authentication
-- [ ] `msg` static; fields `snake_case`; ids as strings; no reserved key in a data object
-- [ ] `err` built with `errField`, never a raw `Error`; no stack outside `local` / `dev`
-- [ ] Expected 4xx not logged by the code that raised it; unexpected errors logged once
-- [ ] No body, header, token, key, Vault value or credentialed URL in any data object; grep the output for `token`, `password`, `x-api-key`
-- [ ] `path` is the route pattern; health checks skipped
-- [ ] Lao text renders as Lao
+- [ ] Logs through the service's `log.ts` (`createLogger` from `@arnfar-platform/shared`, or the Next.js mirror); no new `console.log` / `console.error` in the diff; no log file, transport or shipping code (The contract)
+- [ ] `module` and `env` bound once; `NODE_ENV=production` in deployed images, so lines are JSON (The contract)
+- [ ] `request_id` on every in-request line, echoed on the response, forwarded on every outbound call and event; bound once on a child logger and sent from the one HTTP helper, never passed by hand; a job or consumer line carries `job_id` or `message_id` (Request ID propagation)
+- [ ] `actor_id` and tenant ids on every line written after authentication (The contract)
+- [ ] `msg` static, no interpolation; fields `snake_case`; ids as strings; units suffixed (`duration_ms` an integer); no nesting except `err`; no reserved key in a data object, and no `message`, `error`, `requestId` or `correlationId` key (The contract, Message discipline)
+- [ ] One line per unit of work, after it finishes; none inside a loop; no `started` line for work that always ends (Message discipline, Noise control)
+- [ ] A user's mistake (validation, 401, 404, 409) is never logged at `error` (Levels)
+- [ ] `err` built with `errField`, never a raw `Error`; no stack outside `local` / `dev`; a `warn` or `error` line carries the ids of the entities involved (Errors)
+- [ ] Expected 4xx not logged by the code that raised it; unexpected errors logged once, at the request boundary; no log and rethrow (Errors)
+- [ ] No body, header, token, key, Vault value or credentialed URL in any data object; grep the output for `token`, `password`, `x-api-key` (Redaction and PII)
+- [ ] No whole entity row or session, and no national id, passport, bank account number, salary, phone number, tax id or document content: log a reference such as `employee_id` or `account_last4` (Redaction and PII)
+- [ ] `path` is the route pattern; health checks skipped (Noise control)
+- [ ] Lao text renders as Lao (Redaction and PII)
+- [ ] No OpenTelemetry SDK, span or meter added (Deliberately out of scope)
 
 ---
 

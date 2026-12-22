@@ -1,7 +1,7 @@
 ---
 name: backend-request-response
 description: >-
-  Request and response shapes for Arnfar Bun + Elysia APIs: camelCase JSON, Elysia t schemas for body, query and params in presentation/validation, plain TypeScript DTO interfaces and toXxxDto mappers in application/dto, the response conventions (the object itself, lists as { items, total, page } or paged { items, total } with limit and offset), nested related objects instead of bare ids, bilingual names ({ lo, en }), money and dates on the wire, and string-literal unions for fixed sets. Use it whenever you design or review an endpoint's request or response, name a DTO, choose optional versus nullable, shape a list or a nested relation, or replace a hard-coded status string, even when the user only says "what should this endpoint return" or "add pagination".
+  Request and response shapes for Arnfar Bun + Elysia APIs (t schemas, DTOs, lists). Use when designing, naming or reviewing a DTO, choosing optional versus nullable, shaping a list or nested relation, or replacing a hard-coded status string, as in "what should this endpoint return", "add pagination".
 ---
 
 # Request and response (Elysia)
@@ -79,10 +79,13 @@ Statuses and types are string-literal unions shared by the DTO and the `t` schem
 
 ## 4. Checklist
 
-- [ ] Same shape as the repo's existing endpoint of the same kind
-- [ ] `t` schema with bounds and `additionalProperties: false`; matches the input interface at compile time
-- [ ] No tenant, actor, status or computed field in a create or update body
-- [ ] Response is the DTO (or the list form); status codes as in the table
-- [ ] Lists have a stable order and bounded `limit`
-- [ ] Relations nested one level, fetched without N+1
-- [ ] Money and dates in the wire formats above
+- [ ] Same shape as the repo's existing endpoint of the same kind (top of the skill)
+- [ ] JSON keys are camelCase; DTO interfaces and `toXxxDto` mappers in `application/dto/` with no Elysia import; `t` schemas in `presentation/validation/` or the route file (section 1)
+- [ ] `t` schema with bounds and `additionalProperties: false`; matches the input interface at compile time (section 1)
+- [ ] No tenant, actor, status or computed field in a create or update body; a status change is its own action endpoint (section 2)
+- [ ] An optional field is `t.Optional`; `t.Nullable` only where the contract lets a client clear the field; bilingual text reuses the repo's `{ lo, en? }` schema (section 2)
+- [ ] Response is the DTO (or the list form) with no success envelope; status codes as in the table of section 3 (201 for create, 204 for delete); the use case returns plain data and sets no status; errors are `{ error: { code, message, statusCode } }`
+- [ ] Lists have a stable order with a unique tie-breaker, a bounded `limit` (at most 200), `total` from the same filters, and text filters through the escaped `ILIKE` helper, not `%${value}%` (section 3, Lists)
+- [ ] Relations are nested objects, not bare ids, one level deep, fetched without N+1 (section 3, Nested relations)
+- [ ] Statuses and types are literal unions declared once in `domain/valueObjects/`; no status string typed inline at a call site (section 3, Fixed sets)
+- [ ] Money is whole kip as an integer (`amountLak`) or a decimal string with a currency code, never a float; dates are `YYYY-MM-DD`, instants ISO 8601 with `Z` (section 2)

@@ -1,12 +1,12 @@
 ---
 name: frontend-design
-description: "Aesthetic direction for UI — palette, typography, layout, and the one deliberate design risk that makes a screen not look like a templated default. Use this before laying out any brand-new screen, and whenever the user says a page/component 'looks generic', 'looks like AI made it', 'looks boring/bland/cookie-cutter', asks for a 'visual refresh', 'make this feel more premium/polished/distinctive', or pushes back on a design as forgettable — even if they don't use the word 'design'. This sets creative direction; frontend-ui (web) or expo-app (Expo) then implement that direction with this project's actual components and tokens."
-license: Complete terms in LICENSE.txt
+description: "Aesthetic direction for UI (palette, typography, layout, one design risk). Use before laying out a new screen, or when the user says it looks 'generic', 'boring' or 'like AI made it', or asks for 'more premium, polished or distinctive' or a 'visual refresh'. To build it use frontend-ui or expo-app."
+license: Apache-2.0 (LICENSE.txt)
 ---
 
 # Frontend Design
 
-Approach this as the design lead at a small studio known for giving every client a visual identity that could not be mistaken for anyone else's. This client has already rejected proposals that felt templated, and is paying for a distinctive point of view: make deliberate, opinionated choices about palette, typography, and layout that are specific to this brief, and take one real aesthetic risk you can justify.
+Approach this as the design lead at a small studio known for giving every client a visual identity that could not be mistaken for anyone else's. This client has already rejected proposals that felt templated, and is paying for a distinctive point of view: make deliberate, opinionated choices about palette, typography, and layout that are specific to this brief, and take one real aesthetic risk you can justify. This sets creative direction; frontend-ui (web) or expo-app (Expo) then implement that direction with this project's actual components and tokens.
 
 ---
 

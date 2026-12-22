@@ -1,10 +1,23 @@
 {
   "name": "work-tracker",
-  "version": "0.4.1",
+  "version": "0.4.3",
   "description": "Status band: branch, tokens, context, cost, current task, task done/failed, test pass/fail, errors detected, auto-fixed and closed by themselves",
   "types": "./types/index.d.ts",
   "author": {
     "name": "Arnfar"
   },
-  "license": "MIT"
+  "homepage": "https://github.com/lomondev/arnfar-workflow",
+  "repository": "https://github.com/lomondev/arnfar-workflow",
+  "license": "MIT",
+  "keywords": [
+    "mod",
+    "status-band",
+    "work-board",
+    "tokens",
+    "git",
+    "pull-requests",
+    "errors",
+    "auto-fix",
+    "arnfar"
+  ]
 }

@@ -1,8 +1,27 @@
 {
   "name": "arnfar-workflow",
   "displayName": "Arnfar Workflow",
-  "description": "Arnfar agent workflow: plan skills (fe, be, mobile, contract), review gates and the stack skills they read.",
-  "version": "0.15.1",
+  "description": "Arnfar agent workflow: plan skills (fe, be, mobile, desktop, contract), review gates (code, security, ux) and the stack skills they read.",
+  "version": "0.16.0",
+  "author": {
+    "name": "Arnfar"
+  },
+  "homepage": "https://github.com/lomondev/arnfar-workflow",
+  "repository": "https://github.com/lomondev/arnfar-workflow",
+  "license": "MIT",
+  "keywords": [
+    "workflow",
+    "planning",
+    "sub-agents",
+    "code-review",
+    "bun",
+    "elysia",
+    "drizzle",
+    "nextjs",
+    "expo",
+    "tauri",
+    "arnfar"
+  ],
   "skills": "./skills/",
   "hooks": "./hooks/hooks-cursor.json"
 }

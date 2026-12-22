@@ -1,7 +1,7 @@
 ---
 name: frontend-standard
 description: >-
-  Read-FIRST hub for any work in an Arnfar web frontend (Next.js App Router, TypeScript, Tailwind, next-intl, TanStack Query): tells the two generations of frontends apart (template-based Next 16 + Untitled UI on react-aria, or older Next 15 + react-hook-form + zod + TanStack Table), the src/ layout of arnfar-dev-template (core, features, shared, i18n), how a screen calls its backend (apiClient + TanStack Query from the browser, tenant headers from useOrgHeaders), permissions (PermissionGate, usePermission), the page rules (PageHeader, breadcrumbs, states), formatting through useFormat, tests with bun:test, and the smells a review looks for. Use it before writing or reviewing any frontend code, even when the user only says "add a page", "build this screen", "where does this component go" or shows a file under frontend/src. Names the sibling skills.
+  Read-first hub for Arnfar web frontends (Next.js App Router, TypeScript, Tailwind, next-intl, TanStack Query). Use before writing or reviewing any frontend code, or when the user says "add a page", "build this screen", "where does this component go" or shows a file under frontend/src.
 ---
 
 # Arnfar frontend standard
@@ -31,6 +31,8 @@ Read `package.json` before anything else:
 
 Never bring a library from one generation into a repo of the other (no RHF or zod into a template-based repo, no Untitled UI into an older one) unless the task says so. No shadcn, MUI or server actions exist on the platform; do not add them.
 
+A role whose folder has `src-tauri/tauri.conf.json` is also a desktop role: add the line `desktop: bundled | remote` to its `Resolved stack` as `desktop-app` section `3. Embed mode` says (a URL in `frontendDist` is `remote`, a folder is `bundled`). With `bundled`, every screen must also work in the static export: the plan lists the resolved `desktop-app` in the `skills:` of each screen task, and a screen that needs something that section says a static export lacks goes under `Open questions`.
+
 ## 2. Layout (template-based)
 
 ```
@@ -56,7 +58,7 @@ Rules:
 `features/<x>/api/<x>.api.ts` (plain object over `apiClient`, typed DTOs) → `features/<x>/hooks/use-<x>.ts` (TanStack Query, `useOrgHeaders()`) → components. Details in `tanstack-query`.
 - Calls go from the browser with `apiClient` (cookies, 401 → refresh → retry). No server actions, no `fetch` in components.
 - Tenant data: `const headers = useOrgHeaders()` → `enabled: !!headers`, `headers` passed to the API function, and the branch in the query key. Never build `x-hof-id`/`x-com-id`/`x-branch-id` by hand.
-- `app/api/*` route handlers exist only as narrow proxies the template ships; do not add new ones to reach your own backend.
+- `app/api/*` route handlers exist only as narrow proxies the template ships; do not add new ones to reach your own backend. In the `desktop: bundled` build variant the client sends a bearer token and calls the backend directly (`desktop-app` section `3. Embed mode`).
 
 ## 4. Permissions and plans
 
@@ -85,11 +87,19 @@ From the template's `CLAUDE.md`, enforced in review:
 
 | Smell | Fix |
 |---|---|
-| `fetch(` or `apiClient` in a component | API function + hook |
-| `useQuery` with tenant data and no `enabled: !!headers` or no branch in the key | follow `tanstack-query` §3 |
+| `fetch(` or `apiClient` in a component | API function + hook (section 3) |
+| `useQuery` with tenant data and no `enabled: !!headers` or no branch in the key | follow `tanstack-query` section 3 |
+| `x-hof-id` / `x-com-id` / `x-branch-id` built by hand; a new `app/api/*` handler to reach the app's own backend; a server action | `useOrgHeaders()`; call from the browser (section 3) |
 | Raw hex, `text-gray-900`, `z-[999]`, `text-[10px]`, `w-[...]` | semantic tokens (`frontend-ui`) |
-| Literal user-facing string | `useTranslations` key in every locale |
-| `new Date().toLocaleDateString()`, `amount.toFixed(2)` for LAK | `useFormat()` |
-| Another feature's internal file imported | its `index.ts` or `shared/` |
-| A permission check that treats `null` as allowed | loading state |
-| Edits under `features/template/` for one app's need | raise it: the template change goes to `arnfar-dev-template` |
+| Literal user-facing string | `useTranslations` key in every locale (`frontend-i18n`) |
+| `new Date().toLocaleDateString()`, `toLocaleString`, `amount.toFixed(2)` for LAK | `useFormat()` (section 5) |
+| A bilingual name shown as the raw object or only `en` | `pickLocaleName` (section 5) |
+| Another feature's internal file imported | its `index.ts` or `shared/` (section 2) |
+| Logic in a route file under `app/`; a new file not named in kebab-case | the feature's page; rename (section 2) |
+| A permission check that treats `null` as allowed | loading state (section 4) |
+| An action the user can never do left visible; a blocked action with no reason; a 402 shown as a generic error | `PermissionGate`; disabled with a reason; the upgrade message (section 4) |
+| A page without `PageHeader`, `useSetBreadcrumbs`, a skeleton, `EmptyState` or `ErrorState` with retry | section 5 |
+| Server HTML in `dangerouslySetInnerHTML` without the repo's sanitizer; logout or account switch that keeps the persisted query cache | sanitize; clear as the repo does (section 5) |
+| A library of the other generation (RHF, zod, zustand or TanStack Table in a template-based repo; Untitled UI in an older one), shadcn or MUI | the repo's own stack (section 1) |
+| Edits under `features/template/` for one app's need | raise it: the template change goes to `arnfar-dev-template` (section 2) |
+| New pure logic (a mapper, a money, status or permission rule) with no `bun:test` beside it | section 6 |

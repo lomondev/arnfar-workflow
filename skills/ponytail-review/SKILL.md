@@ -1,11 +1,10 @@
 ---
 name: ponytail-review
 description: >
-  Quality review of a change: is the logic right, is it safe, does it hold
-  under real load, is risky code tested, is it fast enough, and is every line
-  needed. Reads the connected code, not only the diff. Each finding is
-  explained in plain English. Use for "review this", "code review", "review
-  the last commit", "review my PR", "is this over-engineered", /ponytail-review.
+  Code review of a change, for bugs, risk, scale, missing tests, speed and
+  unneeded code. Use for "review this", "code review", "review the last
+  commit", "review my PR", "is this over-engineered". Lists findings, changes
+  no code. For the review gate of a plan, handoff or task use review-standards.
 ---
 
 Review a change like the senior developer who will be paged when it breaks.

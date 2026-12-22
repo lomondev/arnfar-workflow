@@ -1,6 +1,6 @@
 # Effects (still visuals: shadow, blur, gradient, transparency, corners)
 
-Read when a screen spec uses a shadow, blur, gradient, transparency or any decoration, or when you write an `Effects:` line. An effect is how an element looks at one moment; an animation is it changing over time (`motion.md`). When an effect changes over time, `motion.md` rule 1 applies to the change. A design system's own effect rules win (section 0 of `SKILL.md`). How to build each effect belongs to the theme skill of the stack (`references/effects.md` there).
+Read when a screen spec uses a shadow, blur, gradient, transparency or any decoration, or when you write an `Effects:` line. An effect is how an element looks at one moment; an animation is it changing over time (`motion.md`). When an effect changes over time, `motion.md` rule 1 applies to the change. A design system's own effect rules win (section 0 of `SKILL.md`). A builder builds each effect as its agent prompt says.
 
 Source labels as in `motion-catalog.md`: `G` general practice, not verified; `none` no rule yet (ask the user, never invent a value). Limits per Personality are this team's starting choices, not standards.
 

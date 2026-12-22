@@ -1,7 +1,7 @@
 ---
 name: backend-error-validation
 description: >-
-  Errors and request validation for Arnfar Bun + Elysia backends: the AppError family in core/errors (DomainError 400, UnauthorizedError 401, ForbiddenError 403, NotFoundError 404, ConflictError 409, ValidationError and RuleError 422, ServiceUnavailableError 503), the global errorHandler plugin and its body { error: { code, message, statusCode } }, mapping Postgres SQLSTATE codes through the Drizzle cause chain, Elysia t validation returning 422, and keeping SQL, rows and secrets out of responses. Use it whenever you throw or handle an error, choose a status code, validate a body, query or params, shape an error response, or review whether an error leaks internals, even if the user only says "handle this error", "what status should this be", "why is this a 500" or "validate this input".
+  AppError typed errors, status codes and Elysia t validation in Arnfar Bun + Elysia backends. Use when throwing or handling an error, validating a body, query or params, or shaping an error response, as in "handle this error", "what status should this be", "why is this a 500", "validate this input".
 ---
 
 # Errors and validation (Elysia)
@@ -108,3 +108,16 @@ Rules:
 ## 4. Tests
 
 For each route: one test per status the contract's Errors line lists, through `app.handle(...)` with the real `errorHandler` and a fake repository. Assert the body's `code`, never the English message. One test that a Postgres error with `detail` produces a response without that detail.
+
+## 5. Checklist
+
+- [ ] An expected outcome throws the typed error of the table in section 1, with its status; no `throw new Error(...)`; no status set in a use case or entity
+- [ ] A row of another tenant is a `NotFoundError`, never a `ForbiddenError` (section 1)
+- [ ] `message` holds no SQL, row data or secret; every `code` a route can return is in the contract's Errors line; no `code` property on an error that is not an `AppError` (section 1)
+- [ ] A refusal the screen translates is a `RuleError` with a stable `code` and string `params` (section 1)
+- [ ] `errorHandler` is registered with `{ as: "global" }`; no Postgres `detail` or `message` reaches a response; each constraint the feature can violate has a fixed sentence (section 2)
+- [ ] Postgres errors, found by walking `.cause`, map as the table of section 2 (`23505` and `23503` to 409); anything else is 500 `INTERNAL_ERROR`, logged once with `errField`; nothing is logged for a 4xx; validation details are masked (section 2)
+- [ ] Every route that reads body, query or params declares a `t` schema; no zod on the backend, no hand parsing in a controller (section 3)
+- [ ] Every string has `maxLength`, every number has bounds, ids have `format: "uuid"`; bodies have `additionalProperties: false`; query numbers are `t.Numeric`; money is an integer or a decimal string, never a float (section 3)
+- [ ] PATCH uses `t.Partial`; `t.Nullable` only where the contract lets a client clear the field; a rule that needs data lives in the use case (section 3)
+- [ ] One route test per status of the Errors line, asserting `code`, not the message; one test that a Postgres `detail` never reaches the response (section 4)

@@ -1,7 +1,7 @@
 ---
 name: backend-postgres
 description: >-
-  Drizzle ORM + PostgreSQL (postgres.js) for Arnfar backends: schema files under src/database/schema (pgTable or the repo's pgSchema.table), uuid keys, timestamptz, tenant columns hof_id / com_id / branch_id with restrict foreign keys, named indexes that lead with the tenant, money as bigint whole kip or numeric (never doublePrecision in new columns), migrations with drizzle-kit generate (db:push only on a local database; nothing applied to a shared database without the owner), parameterised sql templates, db.transaction with the tx passed to repositories, row locks with .for("update"), N+1 and EXPLAIN ANALYZE. Use it whenever you add or change a table, column, index, migration, query, transaction or lock, or ask why a query is slow, even when the user only says "add a column", "write this query" or shows a schema file.
+  Drizzle ORM + PostgreSQL (postgres.js) rules for Arnfar backends. Use when adding or changing a table, column, index, migration, query, transaction or lock, when a query is slow, or shown a schema file, as in "add a column" or "write this query". For choosing keys and indexes use database-design.
 ---
 
 # Drizzle + PostgreSQL
@@ -112,7 +112,7 @@ export class DrizzleExpenseClaimRepository implements ExpenseClaimRepository {
 Rules:
 - Lock before you check: `SELECT ... FOR UPDATE` on the row whose state decides the write, inside the transaction, then validate, then write.
 - Lock rows in one fixed order across use cases (header before lines, lower id first) to avoid deadlocks.
-- An update guarded in the statement itself (`UPDATE ... WHERE id = $1 AND status = 'draft' AND row_version = $2`) is a lock too: check the affected row count and throw `ConflictError` when it is 0.
+- An update guarded in the statement itself (`UPDATE ... WHERE id = <id> AND status = 'draft' AND row_version = <rowVersion>`, where `<id>` and `<rowVersion>` are bound parameters) is a lock too: check the affected row count and throw `ConflictError` when it is 0.
 - No network call (another module, Vault, RabbitMQ) inside a transaction. Publish events after commit (`backend-events`).
 - Serialization failures and deadlocks (`40001`, `40P01`) surface as 409 `RETRY` (`backend-error-validation`); retry at most once in the use case only when the operation is idempotent.
 
@@ -122,10 +122,14 @@ The repository owns `toDomain(row)` and `toRow(entity)`. `bigint` mode `"bigint"
 
 ## 7. Checklist
 
-- [ ] Named table, indexes and constraints; tenant columns and restrict FKs on tenant data
-- [ ] Indexes lead with the tenant, then the filter, then the sort
-- [ ] Money as `bigint` whole kip or `numeric`; no new `doublePrecision`; no `parseFloat` sums
-- [ ] Migration generated, read, committed; not applied to a shared database
-- [ ] Every query filtered by tenant; no `sql.raw` with input; `LIKE` escaped
-- [ ] Multi-row writes in one transaction; lock before check; no network call inside
-- [ ] No N+1; aggregates in SQL
+- [ ] One database client, imported after Vault; no second client in a feature (section 1)
+- [ ] Named table, indexes and constraints, in snake_case; a `uuid` primary key; tenant columns `NOT NULL` with restrict FKs on tenant data (section 2)
+- [ ] Indexes lead with the tenant, then the filter, then the sort (sections 2, 4)
+- [ ] Money as `bigint` whole kip (`_lak`) or `numeric` with a currency column; no new `doublePrecision` or `real`; no `parseFloat` sums (section 2)
+- [ ] Instants are `timestamp` with time zone, business dates are `date`; a status is a `text` enum (or the repo's `pgEnum`); `row_version` where two users may edit a row; a row kept for audit has a status or `is_active` that every query of active rows filters (section 2)
+- [ ] Migration generated, read, committed with the schema; not applied to a shared database; no `db:push` outside a local database (section 3)
+- [ ] The generated SQL has no rename done as drop plus add, no `NOT NULL` column on a filled table without a default or backfill, no unique index without a duplicate check, no plain index build on a large live table; a destructive change names its rollback limit (section 3)
+- [ ] Every query filtered by tenant, in the repository; no `sql.raw` with input, no identifier built from input, sort from an allowlist; `LIKE` escaped (section 4)
+- [ ] Multi-row and read-then-write use cases run in one transaction; lock before check, in one fixed order; a guarded `UPDATE` checks the row count and throws `ConflictError` on 0; no network call or publish inside; at most one retry, for an idempotent operation only (section 5)
+- [ ] No N+1; aggregates in SQL (section 4)
+- [ ] Rows are mapped by the repository's `toDomain` / `toRow`; `bigint` money stays `bigint` in the domain; `jsonb` is cast to a typed shape, never passed on as `unknown` (section 6)

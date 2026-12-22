@@ -1,6 +1,6 @@
 ---
 name: zustand-store
-description: "Shared client-side state with Zustand v5 — decides whether a store is the right tool (vs TanStack Query, URL params, form state, useState, Context) and how to write one: typed create<T>()(), selectors with useShallow, grouped actions, reset on logout, persist with version/migrate and Zod validation, per-request stores on Next.js, Immer for nested updates, tests. Use this whenever the user mentions zustand, a store, global or shared state, state shared between distant components, a cart, selected rows, wizard steps, sidebar open/closed, prop drilling, or asks where some client state should live — even if they never say 'Zustand'. Read BEFORE adding any store and before putting API data into client state."
+description: "Shared client-side state with Zustand v5. Use before adding a store or putting API data into client state, or on global or shared state, a cart, selected rows, wizard steps, sidebar open/closed, prop drilling, reset on logout, where client state should live. For server data use tanstack-query."
 ---
 
 # Client State with Zustand
@@ -141,6 +141,19 @@ A logout that clears localStorage wipes persisted stores too, but not their in-m
 | Global `create(...)` store in a Next.js App Router project | Per-request store via provider (`references/nextjs.md`) |
 | Changing persisted fields without bumping `version` | Bump `version` and add `migrate` (`references/persist.md`) |
 | Forgetting to reset on logout | Reset every store and clear persisted storage |
+
+## Checklist
+
+- [ ] The repo already has `zustand`; none is added to a template-based repo (Where files live)
+- [ ] The state is not server data, URL state (page, filter, search text), a form's values or one component's state; no working Context provider is moved to a store (Does this belong in a store?)
+- [ ] No server data copied into a store, for example `useEffect(() => setItems(apiData))` (Core Invariants)
+- [ ] Every read uses a selector, never a bare `useStore()`; a selector that returns a new object or array is wrapped in `useShallow`; a fallback value is a constant outside the selector (Core Invariants, Reading several values at once)
+- [ ] Created with `create<State>()(...)` and the named import `{ create }`; the file exports hooks, not the store object; actions sit under one `actions` key (Core Invariants, Versions)
+- [ ] No module-level global store in a Next.js App Router project: a per-request store through a provider (Core Invariants, `references/nextjs.md`)
+- [ ] A persisted store has a `version`, a `migrate` when its fields change, and validates what it reads back (Core Invariants, `references/persist.md`)
+- [ ] Every store is reset on logout; a persisted one also calls `persist.clearStorage()` (Reset on logout)
+- [ ] No state mutated in place without Immer; no nested object passed to `set` in the hope of a deep merge; a derived value is computed, not stored (Common mistakes, Anatomy of a store)
+- [ ] The file is `<name>.store.ts` under `features/<feature>/stores/`, `shared/stores/` or `core/stores/`; `core/` imports nothing from `features/`; middleware only on the combined store, as `devtools(persist(...))` (Where files live, When a store grows)
 
 ## Versions
 

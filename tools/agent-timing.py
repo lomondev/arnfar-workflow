@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""agent-timing.py [--since YYYY-MM-DD] [--match text] : where past sub-agent runs on this machine spent their time.
+"""agent-timing.py [--since YYYY-MM-DD] [--match text] [--by-type] : where past sub-agent runs on this machine spent their time.
 
 Reads ~/.claude/projects (Claude Code transcripts) and prints totals only: durations, turn and tool-call counts.
 No message text, path or command is printed. --match keeps projects whose folder name contains the text.
-Tool time includes any wait for a permission answer. Runs longer than 4 hours are left out as idle."""
+Tool time includes any wait for a permission answer. Runs longer than 4 hours are left out as idle.
+--by-type prints tokens in place of time, one line per agent type (the agentType of agent-*.meta.json): runs, the
+median context of the first and of the last turn, median turns, and the sums of cache-read and output tokens."""
+from __future__ import annotations  # `dict | None` below is a type error at import before Python 3.10
+
 import argparse
 import collections
 import glob
@@ -41,7 +45,7 @@ def read_run(path: str) -> dict | None:
                 entry = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if entry.get("type") not in ("user", "assistant") or not entry.get("timestamp"):
+            if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant") or not entry.get("timestamp"):
                 continue
             now = stamp(entry["timestamp"])
             first = now if first is None else first
@@ -72,19 +76,94 @@ def read_run(path: str) -> dict | None:
     return {"wall": last - first, "tool": busy, "turns": list(turns.values()), "verify": verify_calls}
 
 
+def read_usage(path: str) -> dict | None:
+    """Tokens of one run, from the usage field of its turns. A turn is one message id; its last line has the final count."""
+    usage: dict[str, dict] = {}
+    with open(path, errors="replace") as handle:
+        for line in handle:
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(entry, dict) or entry.get("type") != "assistant":
+                continue
+            message = entry.get("message") or {}
+            if isinstance(message.get("usage"), dict):
+                usage[str(message.get("id"))] = message["usage"]
+    if not usage:
+        return None
+
+    def count(turn: dict, *keys: str) -> int:
+        return sum(int(turn.get(key) or 0) for key in keys)
+
+    context = [count(turn, "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens") for turn in usage.values()]
+    return {
+        "first": context[0],
+        "last": context[-1],
+        "turns": len(context),
+        "cache_read": sum(count(turn, "cache_read_input_tokens") for turn in usage.values()),
+        "output": sum(count(turn, "output_tokens") for turn in usage.values()),
+    }
+
+
+def agent_type(path: str) -> str:
+    """The agentType of the meta file beside a transcript; the name only, cut to 40 characters."""
+    try:
+        with open(path[: -len(".jsonl")] + ".meta.json", errors="replace") as handle:
+            name = json.load(handle).get("agentType")
+    except (OSError, ValueError, AttributeError):
+        name = None
+    return " ".join(str(name).split())[:40] if name else "(no type)"
+
+
+def by_type(paths: list[str]) -> None:
+    kinds: dict[str, list[dict]] = collections.defaultdict(list)
+    for path in paths:
+        run = read_usage(path)
+        if run:
+            kinds[agent_type(path)].append(run)
+    if not kinds:
+        print("no sub-agent runs found")
+        return
+
+    def middle(runs: list[dict], key: str) -> int:
+        return sorted(run[key] for run in runs)[len(runs) // 2]
+
+    def total(runs: list[dict], key: str) -> int:
+        return sum(run[key] for run in runs)
+
+    print("tokens per agent type. context = input + cache write + cache read of one turn; median per run, sums over all runs")
+    print(f"{'agent type':<40} {'runs':>5} {'first context':>14} {'last context':>13} {'turns':>6} {'cache read sum':>15} {'output sum':>12}")
+    for name, runs in sorted(kinds.items(), key=lambda kind: -total(kind[1], "cache_read")):
+        print(
+            f"{name:<40} {len(runs):>5} {middle(runs, 'first'):>14,} {middle(runs, 'last'):>13,} {middle(runs, 'turns'):>6}"
+            f" {total(runs, 'cache_read'):>15,} {total(runs, 'output'):>12,}"
+        )
+    every = [run for runs in kinds.values() for run in runs]
+    print(f"{'all':<40} {len(every):>5} {middle(every, 'first'):>14,} {middle(every, 'last'):>13,} {middle(every, 'turns'):>6} {total(every, 'cache_read'):>15,} {total(every, 'output'):>12,}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--since", type=day, default=0.0, help="only runs whose file changed on or after this date")
     parser.add_argument("--match", default="", help="only project folders containing this text")
+    parser.add_argument("--by-type", action="store_true", help="tokens per agent type in place of the time report")
     args = parser.parse_args()
     since = args.since
     root = os.path.expanduser("~/.claude/projects")
+    paths = [
+        path
+        for path in glob.glob(f"{root}/*/*/subagents/**/agent-*.jsonl", recursive=True)
+        if args.match in path[len(root) + 1 :].split("/")[0] and os.path.getmtime(path) >= since
+    ]
+    if args.by_type:
+        by_type(paths)
+        return
     runs = []
-    for path in glob.glob(f"{root}/*/*/subagents/**/agent-*.jsonl", recursive=True):
-        if args.match in path[len(root) + 1 :].split("/")[0] and os.path.getmtime(path) >= since:
-            run = read_run(path)
-            if run:
-                runs.append(run)
+    for path in paths:
+        run = read_run(path)
+        if run:
+            runs.append(run)
     if not runs:
         print("no sub-agent runs found")
         return

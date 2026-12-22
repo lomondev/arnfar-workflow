@@ -1,0 +1,6 @@
+# The prompt and its settings are in prompt.md and the graders in graders/.
+# This file only names the script that stages the workspace (run with --scaffold).
+schema_version: "1.0"
+name: design-desktop-artifact
+context:
+  scaffold_script: scaffold.sh

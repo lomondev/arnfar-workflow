@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # handoff-status.sh <workspace> [feature]: one line per handoff file:
 #   feature|file|status|signed-by|owner|unsigned
-# owner: the role that writes the file (design 01, database 03-db (backend when team: has no database key), backend 02/03-be, frontend 04-fe, mobile 04-mobile), from team: in AGENTS.md.
+# owner: the role that writes the file (design 01, database 03-db (backend when team: has no database key), backend 02/03-be, frontend 04-fe, mobile 04-mobile, desktop 04-desktop), from team: in AGENTS.md.
 # Line ends: a file saved with CRLF is read like one with LF (plan-graph.mjs does the same, so the two agree on a status).
 # unsigned: for a change request the affected roles that have not acked; otherwise roles whose approves: lists the file and are not in approved-by (a file marked approved with unsigned roles is printed as approved!MISMATCH).
 ws="${1:-.}"; only="$2"; A="$ws/AGENTS.md"
@@ -12,10 +12,10 @@ for f in "$ws"/docs/handoffs/${only:-*}/{00-brief,01-design,02-contract,03-db-do
   feat="${f#"$ws"/docs/handoffs/}"; feat="${feat%%/*}"; b="${f##*/}"
   st="$(awk '{sub(/\r$/,"")} /^---$/{n++;next} n==1&&/^status:/{print $2;exit}' "$f")"
   ap="$(awk '{sub(/\r$/,"")} /^---$/{n++;next} n==1&&/^(approved-by|acked-by):/{sub(/^[^:]*: */,"");print;exit}' "$f")"
-  case "$f" in */change-requests/*) r=;; *) case "$b" in 01-*) r=design;; 03-db*) r=database;; 02-*|03-*) r=backend;; 04-fe*) r=frontend;; 04-mobile*) r=mobile;; *) r=;; esac;; esac
+  case "$f" in */change-requests/*) r=;; *) case "$b" in 01-*) r=design;; 03-db*) r=database;; 02-*|03-*) r=backend;; 04-fe*) r=frontend;; 04-mobile*) r=mobile;; 04-desktop*) r=desktop;; *) r=;; esac;; esac
   un=""; for x in $(need "$b"); do case "$ap" in *"$x"*) ;; *) un="$un${un:+,}$x";; esac; done
   case "$f" in */change-requests/*) af="$(awk '{sub(/\r$/,"")} /^---$/{n++;next} n==1&&/^affects:/{gsub(/[][,]/," ");$1="";print;exit}' "$f")"; for x in $af; do case "$ap" in *"$x"*) ;; *) un="$un${un:+,}$x";; esac; done;; esac
   [ "$st" = approved ] && [ -n "$un" ] && st="approved!MISMATCH"
   o=""; [ -n "$r" ] && o="$(own "$r")"; [ -z "$o" ] && [ "$r" = database ] && o="$(own backend)"
-  echo "$feat|${f#*/$feat/}|${st:-none}|${ap:-}|$o|$un"
+  echo "$feat|${f#"$ws"/docs/handoffs/"$feat"/}|${st:-none}|${ap:-}|$o|$un"
 done

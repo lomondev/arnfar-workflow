@@ -10,3 +10,4 @@ Status: open. The superpowers porting guide lists Cursor as having a Claude Code
 | choose the model of a sub-agent (`references/models.md`) | open: the generated agent files say `model: inherit`; pick a model per call only when the sub-agent tool allows it |
 | fresh read-only reviewer | Cursor's generic sub-agent (`generalPurpose`) |
 | read a file, search, run a command | the host's file and shell tools |
+| write or change a handoff file (`agent-workflow` section 4, **Handoff files**) | the host's file-write or edit tool, one file per call; never the shell tool with a here-document or an inline script |

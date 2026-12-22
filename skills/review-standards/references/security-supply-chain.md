@@ -1,0 +1,16 @@
+# Security checklist: supply chain
+
+Read when the platform list has `supply-chain`: a manifest, lockfile, `bunfig.toml`, `.npmrc`, Dockerfile or workflow is in the change. (S) = `tools/security-scan.sh` greps it, under the rule named in brackets: judge its line, do not grep again. (R) = the reviewer checks it. `decision` = one line for the user, never a `fix`. All ids are A03:2025 unless a line says otherwise.
+
+1. (S) [`new-dependency`, `lockfile-mismatch`, `lockfile-missing`] a dependency change in `package.json` comes with the matching `bun.lock` change, and the reverse; `Cargo.lock` is committed for an app. Each `new-dependency` line is a `decision`: the user says yes to the package.
+2. (S) [`unfrozen-install`, `pipe-to-shell`] CI and Dockerfiles install with `bun ci` or `bun install --frozen-lockfile`, and build Rust with `--locked`. Nothing pipes a download into a shell.
+3. (S) [`trusted-dependency`] every addition to `trustedDependencies` is a `decision` line that names the package and the script it may run: by default Bun runs no lifecycle script of a dependency outside its own allow list, and this key replaces that list.
+4. (`decision`, once per repo) `bunfig.toml` sets `minimumReleaseAge` (for example `"3d"`), which also covers transitive dependencies.
+5. (S+R) [`dependency-url`] a new dependency is the package the code means (compare its name with the import that uses it, against typosquats), comes from the registry and not from a git or tarball URL, and does not duplicate what the shared package already provides.
+6. (S) [`workflow-unpinned-action`, `workflow-permissions`, `workflow-injection`, `workflow-pr-target`] every `uses:` in `.github/workflows` is a 40-character commit SHA; `permissions:` is declared; no `${{ github.event.` value inside `run:`; no `pull_request_target` that checks out the head of the pull request. The scan cannot see whether a line is inside `run:`: drop a `workflow-injection` line whose key no shell reads (an input of an action that passes it to no script). A tag such as `@v4` can be moved to other code; a SHA cannot. A08:2025
+7. (S) [`workflow-provenance`] a workflow that publishes to npm has `id-token: write` and provenance or trusted publishing. A08:2025
+8. (S) [`bun-audit`, `cargo-audit`, `osv-scanner:<id>`] advisories come from the scan. `BLOCK` = a package this change adds, high or critical: a `fix` (another version or another package). `WARN` = it was there before: a `note`. An audit that did not run (`SKIP`) goes under Not checked by name.
+9. (R) a scanner is a dependency with access to the repo and to CI secrets. The plugin never installs or updates one. In a README or a workflow that the change adds, a scanner is installed from a package manager formula, not from a script piped into a shell, and CI pins it by digest or SHA.
+10. (S) [`private-key`, `provider-key`, `env-file`, `secret-literal`, `gitleaks:<id>`, `trufflehog`, `unscanned-file`] no secret, key file or `.env` enters the repo. Never copy the value into the report: name the file and line. The file of an `unscanned-file` line was not read by the scan: read it yourself, or list it under Not checked.
+
+A scanner `WARN` under `tests/`, a fixture or a `.md` file is a lead only: report it when the value is a real credential.

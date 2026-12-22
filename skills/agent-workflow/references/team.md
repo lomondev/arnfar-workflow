@@ -10,6 +10,7 @@ team:
   backend:  { owner: <name>, approves: [02-contract.md] }
   frontend: { owner: <name>, approves: [02-contract.md] }   # one key per frontend role
   mobile:   { owner: <name>, approves: [02-contract.md] }
+  desktop:  { owner: <name>, approves: [02-contract.md] }
 ```
 A key is a role, `owner` is the person (or handle) who runs that role's plans, `approves` lists the handoff files that role must sign. Roles the project does not have are omitted. `AGENTS.md` is not shared by a hook: it is committed to the project repo like any file.
 
@@ -20,7 +21,7 @@ A key is a role, `owner` is the person (or handle) who runs that role's plans, `
 
 ## 3. Order (the same graph as `parallel.md`, with one owner per role)
 - `design` writes `01-design.md` (`/plan-design`); the backend owner writes `02-contract.md` (`/plan-contract`).
-- `frontend` and `mobile` may plan and start as soon as `02-contract.md` (and `01-design.md` when the feature has UI) is approved. `03-be-done.md` is not required: plan from the contract, write `Design vs backend: not yet checked (backend not done)` in the plan header, and end the plan with its Backend check task (`depends-on: plan-be done`), which runs when `03-be-done.md` is done.
+- `frontend`, `mobile` and `desktop` may plan and start as soon as `02-contract.md` (and `01-design.md` when the feature has UI) is approved. `03-be-done.md` is not required: plan from the contract, write `Design vs backend: not yet checked (backend not done)` in the plan header, and end the plan with its Backend check task (`depends-on: plan-be done`), which runs when `03-be-done.md` is done.
 - `backend` and `frontend` both build against `02-contract.md`; neither edits it.
 
 ## 4. Change requests

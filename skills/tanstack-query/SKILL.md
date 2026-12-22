@@ -1,7 +1,7 @@
 ---
 name: tanstack-query
 description: >-
-  How Arnfar web and Expo frontends read and write backend data with TanStack Query v5 over the repo's apiClient: the per-feature API module (features/<x>/api/<x>.api.ts), hooks in features/<x>/hooks, the queryKeys factory in core/query/queryKeys.ts with an all() family key, tenant headers from useOrgHeaders with enabled: !!headers and the branch in the key, lists with keepPreviousData, mutations that invalidate the family and toast a translated message from the backend error code, ApiError and the 401 refresh, 402 plan limits, and the persisted cache that must be cleared on identity change. Use it whenever you write or review a hook that calls the backend, a query key, a mutation, cache invalidation or optimistic update, even when the user only says "load this list", "save this form" or "the data doesn't refresh".
+  TanStack Query v5 over apiClient in Arnfar web and Expo frontends. Use when writing an API module (<x>.api.ts), a hook that calls the backend, a query key, a mutation, invalidation or optimistic update, 401 or logout handling, or on "load this list", "save this form", "the data doesn't refresh".
 ---
 
 # Data with TanStack Query (Arnfar)
@@ -168,7 +168,11 @@ Test the pure parts with `bun:test`: query-string builders, error-code → key m
 
 ## 7. Checklist
 
-- [ ] API module typed with the contract's DTOs; no `fetch` elsewhere
-- [ ] Key family with `all()`; branch in tenant keys; `enabled: !!headers`
-- [ ] Mutations invalidate the family; errors mapped to translated keys by `code`
-- [ ] 409, 402 and 422 handled as the contract's Errors line says
+- [ ] API module: one object per resource over `apiClient`, typed with the contract's DTOs; no `fetch` elsewhere; no money computed with floats (section 1)
+- [ ] Key family in `core/query/queryKeys.ts` with `all()`; branch in tenant keys; `enabled: !!headers` (sections 2, 3)
+- [ ] Lists use `keepPreviousData` and draw the pending, error (with `refetch`) and empty states; no `refetchInterval` unless the screen is a live queue; server data is not copied into `useState` (section 3)
+- [ ] Mutations invalidate the family, and any other family the write changes; no cache patched by hand; an optimistic update only for a reversible toggle, with snapshot, rollback and `onSettled` invalidate (section 4)
+- [ ] Errors mapped to translated keys by `code`; `err.message` or the raw body is never shown (section 4)
+- [ ] 409, 402 and 422 handled as the contract's Errors line says: a 409 reloads the record and never retries the write, a 422 shows on the fields; submit disabled while `isPending` (section 4)
+- [ ] No second `QueryClient`; no own retry for a 401; the persisted cache is cleared on logout or account switch (section 5)
+- [ ] Query-string builders, the error-code mapping and mappers have a `bun:test` (section 6)

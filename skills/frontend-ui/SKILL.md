@@ -1,12 +1,12 @@
 ---
 name: frontend-ui
 description: >-
-  Building screens in template-based Arnfar Next.js frontends with the app's Untitled UI kit on react-aria-components and Tailwind v4: components from @/shared/components/ui (Button, Input, Select, Modal, CardTable, StatusBadge, EmptyState, ErrorState, Spinner, Skeleton) and the layout shell (PageHeader, breadcrumbs), semantic color, text and z-index tokens from src/styles/theme.css, control sizes (size="xs"), dark mode through the dark-mode class, icons from @untitledui/icons, forms with plain React state and react-aria fields (no form library), field errors from a 422, tables with CardTable and server paging, modals and toasts (sonner), accessibility and phone width. Use it whenever you build or restyle a component, page, form, table, dialog or state in such a repo, even when the user only says "make this look right", "add a form" or "build the list page". Older Next 15 modules (react-hook-form, TanStack Table) follow their own components.
+  Building screens in template-based Arnfar Next.js frontends (Untitled UI, react-aria, Tailwind v4, theme.css tokens). Use when building or restyling a component, page, form, table, dialog, sonner toast or state, or on "make this look right", "add a form", "build the list page". Not Next 15 modules.
 ---
 
 # UI (Untitled UI + react-aria + Tailwind v4)
 
-Read `frontend-standard` first and the repo's `frontend/CLAUDE.md` (its component reference wins). Look for an existing component before writing one: `src/shared/components/ui/`, `src/shared/components/layout/`, then the nearest feature. Design choices come from `ui-design`; this skill is how to build them here.
+Read `frontend-standard` first and the repo's `frontend/CLAUDE.md` (its component reference wins). Look for an existing component before writing one: `src/shared/components/ui/`, `src/shared/components/layout/`, then the nearest feature. Design choices come from `ui-design`; this skill is how to build them here. Older Next 15 modules (react-hook-form, TanStack Table) follow their own components.
 
 ## 1. Imports
 
@@ -171,9 +171,13 @@ export function ExpenseClaimForm({ employeeId, onDone }: { employeeId: string; o
 
 ## 9. Checklist
 
-- [ ] Existing component reused; imports from `shared/components/ui`
-- [ ] Only semantic tokens; no hex, arbitrary z-index, `text-[..]`, `w-[..]`, `dark:`
-- [ ] `size="xs"` on controls and buttons
-- [ ] `PageHeader` + breadcrumbs; skeleton, empty, error (translated), toasts
-- [ ] Forms: labels, field errors, 422/409 handled, amounts through `useFormat`
-- [ ] Tables: server paging, right-aligned formatted amounts, phone width
+- [ ] Existing component reused; imports from `shared/components/ui` and `layout`, not the Untitled UI originals; react-aria imports carry the `Aria` prefix; icons from `@untitledui/icons`, `aria-hidden` when decorative; classes merged with `cn` (section 1)
+- [ ] Only semantic tokens; no hex, `text-gray-*`, `bg-white`, arbitrary z-index, `text-[..]`, `w-[..]`, `dark:` (section 2)
+- [ ] `size="xs"` on controls and buttons (sections 3, 5)
+- [ ] `PageHeader` (the only page title) + breadcrumbs; a skeleton for page loading and `Spinner` only inline; empty and error states translated, `ErrorState` with `onRetry`; toasts translated (sections 3, 4)
+- [ ] A status goes through `StatusBadge`, one color per status; "no access" is neutral, not red (section 4)
+- [ ] Forms: no form library and no zod; labels, required marks, field errors under the field (`hint` + `isInvalid`), focus on the first invalid field, 422/409 handled, submit disabled while pending, a dirty form asks before leaving (section 5)
+- [ ] Amounts through `useFormat` (`formatAmountInput` / `parseAmountInput`); no `parseFloat` on a formatted string (section 5)
+- [ ] Tables: `CardTable`, server paging and sorting with `keepPreviousData`, right-aligned formatted amounts, row actions in one menu with an `aria-label` that names the row, phone width: sideways scroll inside the card only (section 6)
+- [ ] Void, post and delete confirm in a `Modal` that names the record and the consequence, shows the busy state and stays open on error (section 7)
+- [ ] The focus ring is kept (no bare `outline-none`); icon-only buttons have a translated `aria-label`; a custom switch has `role="switch"` + `aria-checked`; a closed overlay that stays mounted is `inert`; no bare `grid-cols-N` (section 8)

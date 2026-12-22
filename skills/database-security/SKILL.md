@@ -1,7 +1,7 @@
 ---
 name: database-security
 description: >-
-  Preventing data leaks and injection in backends that use a database: SQL injection with Drizzle and postgres.js (sql.raw, sql.identifier, unsafe, dynamic sort and search), broken access control and cross-tenant reads (IDOR), mass assignment, over-exposed responses, secrets and query values in logs, least-privilege database roles, row level security, TLS, encryption of sensitive columns, audit trails, exports and backups, plus the scan script and the tests that prove it. Use it whenever you write or review a query, a route that returns data, a database role or connection, a migration with personal or financial columns, or when asked about security, SQL injection, data leaks or privacy, even if the user only says "is this safe".
+  Preventing data leaks and SQL injection in Drizzle and PostgreSQL backends. Use when writing or reviewing a query, a route that returns data, a database role or connection, a migration with personal or financial columns, or on "is this safe", security or privacy. For permissions use backend-auth.
 ---
 
 # Database and data security
@@ -120,17 +120,25 @@ Sensitive reads, exports, permission changes and money movements write an audit 
 
 ## 9. Proof
 
-- Run the scan on the files you changed: `bash <plugin-root>/tools/db-security-scan.sh <backend folder> <file>...`; without files it audits the whole folder. Exit 0 means no `BLOCK` pattern matched (`WARN` lines may still be printed), which is not the same as secure. Accept a finding only with `// db-scan: allow <reason>` on that line.
+- Run the scan on the files you changed: `bash <plugin-root>/tools/db-security-scan.sh <backend folder> <file>...`; without files it audits the whole folder. One file per argument. With files its last line ends with `<r> of <n> named files read`, and each file it did not read has a `SKIP` line (a test file, a file below `tests/` or `build/`, another kind of file, a wrong path). Exit 3 means files were named and none was read: nothing was checked, so it is not a pass. Exit 0 means no `BLOCK` pattern matched (`WARN` lines may still be printed), which is not the same as secure. Accept a finding only with `// db-scan: allow <reason>` on that line.
 - Tests through `app.handle`: another tenant's id → 404 for read, update and delete; a list never contains another tenant's row; `' OR 1=1 --` and `%` in every search and sort parameter change nothing (422 or an empty match); extra body fields (`hofId`, `status`) have no effect; the response has no unlisted field; a forced database error leaks no SQL or value in the response or the log line.
 - `bun audit` for known vulnerable packages.
 - A suspected leak or exposed secret: tell the owner at once, rotate the secret, keep the logs. Do not quietly fix and move on.
 
 ## Checklist
 
-- [ ] No input in SQL text; identifiers and directions from an allowlist; search wildcards escaped
-- [ ] Every query scoped by the verified tenant, including joins, counts, exports and jobs
-- [ ] Explicit columns and DTOs; write bodies cannot set server-owned fields
-- [ ] No bound values, secrets or personal data in logs or errors
-- [ ] Least-privilege role; verified TLS; secrets from Vault
-- [ ] New sensitive columns classified and protected; sensitive actions audited
-- [ ] Scan run; cross-tenant and injection tests written
+A line that cites section 1 is a blocker.
+
+- [ ] No input in SQL text: no `sql.raw`, `client.unsafe`, untagged template or string concatenation, also in a PL/pgSQL `EXECUTE`; a stored value counts as input (sections 1, 2)
+- [ ] Sort columns, directions and identifiers come from a checked allowlist (`t.Union` of literals or `Object.hasOwn`), not a bare lookup object; `sql.identifier` and `.as` take no input; search wildcards escaped (section 2)
+- [ ] Every query scoped by the tenant the guard verified, never one from the body, a query parameter or an unchecked header: joins, lists, counts, sums, search, exports, reports, jobs, consumers and file downloads too; cache keys, storage paths and search indexes carry the tenant (sections 1, 3)
+- [ ] No row fetched, changed or deleted by `id` alone; another tenant's row is 404; permission is checked for the action on this row (sections 1, 3)
+- [ ] Explicit columns, no bare `select()` on a table with sensitive columns; every row goes through a DTO, never returned or spread into a response; sensitive values masked (sections 1, 4)
+- [ ] Write bodies cannot set tenant, owner, role, status or computed fields; `body` is never spread into `insert` or `update` (section 4)
+- [ ] Lists and exports have a maximum size and exports an audit entry; a public lookup endpoint is rate limited and answers the same whether the record exists (section 4)
+- [ ] No password, token, key, bound value or personal data in a log, an error message, a URL or a commit: errors logged only through `errField`, no `logger: true`, no Postgres `detail` in a response or a log (sections 1, 5)
+- [ ] The application role is no superuser, schema owner or role that bypasses row security; TLS verifies the certificate (`ssl: "require"` does not); secrets from Vault (sections 1, 6)
+- [ ] New sensitive columns classified and protected (masked, or encrypted with audited reads); no card number, CVV or password stored (section 7)
+- [ ] Sensitive reads, exports, permission changes and money movements write an audit row in the same transaction, with ids and no secret values (section 8)
+- [ ] No production data in a fixture, seed or test database without masking (section 1)
+- [ ] Scan run; cross-tenant and injection tests written (section 9)

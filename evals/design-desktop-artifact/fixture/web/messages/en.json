@@ -1,0 +1,13 @@
+{
+  "common": {
+    "retry": "Try again",
+    "noPermission": "You do not have access to this page.",
+    "loadFailed": "Could not load the data."
+  },
+  "customers": {
+    "title": "Customers",
+    "new": "New customer",
+    "empty": "No customers yet.",
+    "columns": { "name": "Name", "phone": "Phone", "province": "Province" }
+  }
+}

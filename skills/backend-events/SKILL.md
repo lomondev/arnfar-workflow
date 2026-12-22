@@ -1,7 +1,7 @@
 ---
 name: backend-events
 description: >-
-  RabbitMQ events between Arnfar services with @arnfar-platform/shared (EventPublisher, EventConsumer) or the repo's own amqplib publisher: topic exchanges arnfar.<domain>, routing key = event name (noun.verb, dotted), the envelope { id, event, timestamp, source, correlationId, data, version }, publishing after the transaction commits, idempotent consumers keyed on a stable source id, retries and the arnfar.dlx dead-letter queue, a catch-up path for lost messages, and versioning a payload other repos consume. Use it whenever you publish or consume an event, add a queue or binding, handle a duplicate or out-of-order message, or change an event payload, even when the user only says "notify the other service", "sync this from Organization" or "post this to Accounting".
+  RabbitMQ (amqplib) events between Arnfar services. Use when publishing or consuming an event, adding a queue or binding, handling a duplicate or out-of-order message, or changing an event payload, as in "notify the other service", "sync this from Organization", "post this to Accounting".
 ---
 
 # Events (RabbitMQ)
@@ -102,8 +102,12 @@ The use case returns early when the source id is already recorded. A throw means
 
 ## 6. Checklist
 
-- [ ] Exchange, routing key and queue follow the names above; the event is in `contracts.md`
-- [ ] Published after commit, with `correlationId` = request id
-- [ ] Money and ledger events have an outbox or catch-up path named in the plan
-- [ ] Consumer idempotent on a stable source id (unique index) or versioned upsert
-- [ ] Payload change is additive or a new version
+- [ ] Exchange `arnfar.<domain>`, routing key `noun.past_verb`, queue `<service>.<exchange>.<routingKey>`, durable and dead-lettered (section 1); the event is in `contracts.md`; no second publisher in the repo
+- [ ] Published after commit, never inside the transaction, with `correlationId` = request id (sections 1, 2)
+- [ ] The use case depends on an `EventPort` interface, not on amqplib; a publish failure after commit is logged at `warn` and does not fail the request (section 2)
+- [ ] `data` holds ids and facts, no secret and no personal data the consumer need not store; money as whole-kip integers or decimal strings with a currency (section 1)
+- [ ] Money and ledger events have an outbox or catch-up path named in the plan (section 2)
+- [ ] Consumer idempotent on a stable source id (unique index) or versioned upsert, in one transaction with the effect (section 3)
+- [ ] The consumer checks shape and `version` before it acts; an unknown version or a message that can never succeed is dead-lettered, not retried; it throws only for a transient failure (section 3)
+- [ ] Payload change is additive or a new version published beside the old one; `contracts.md` is updated (section 4)
+- [ ] Tests: one publish, after the write, and none when the transaction throws; the same envelope twice gives one effect; no test connects to a shared broker (section 5)

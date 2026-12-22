@@ -95,6 +95,61 @@ test('a tracker failure as a turn starts does not stop the turn', async ($, on) 
   expect(started).toBe(1)
 })
 
+test('a tracker failure as a prompt is sent lets the prompt in once, unchanged, and is noted', async ($, on) => {
+  let entered = 0
+  let noted: string | null = null
+  on('state.set', (_, e, next) => {
+    if (e.key === 'autoRuns') return { deny: 'state is gone' }
+    if (e.key === 'stats') noted = e.value.lastError
+    return next(e)
+  })
+  on('prompt.submit', (_, e) => {
+    entered++
+    return { text: e.text }
+  })
+
+  const r = await $.prompt.submit({ text: 'fix the build', wait: false, origin: { kind: 'composer' } })
+  await settle()
+
+  expect(entered).toBe(1)
+  expect(r.text).toBe('fix the build')
+  expect(r.drop).toBeUndefined()
+  // The hook's own .catch ran: the event and the cause are where the tracker keeps its last error.
+  expect(noted).toContain('tracker prompt.submit')
+  expect(noted).toContain('state is gone')
+})
+
+test('a tracker failure inside a tool call runs the tool once, keeps its result, and is noted', async ($, on) => {
+  let isBroken = false
+  let ran = 0
+  let noted: string | null = null
+  on('clock.now', () => (isBroken ? { deny: 'clock is gone' } : { value: 1_000 }))
+  on('state.set', (_, e, next) => {
+    if (e.key === 'stats') noted = e.value.lastError
+    return next(e)
+  })
+  on('session.cwd', () => ({ value: '/repo' }))
+  on('session.usage', () => ({ value: USAGE }))
+  on('process.run', () => ({ value: RUN }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('tool.call', () => {
+    ran++
+    return { result: { ok: true }, text: 'written' }
+  })
+
+  await $.turn.start({ text: 'write a file', turnId: 't1' })
+  isBroken = true
+  const r = await $.tool.call(WRITE)
+  await settle()
+
+  expect(ran).toBe(1)
+  expect(r.text).toBe('written')
+  expect(r.deny).toBeUndefined()
+  expect(noted).toContain('tracker tool.call')
+  expect(noted).toContain('clock is gone')
+})
+
 test('a git refresh that was cut off does not block every later refresh', async ($, on) => {
   let runs = 0
   let isCutOff = true

@@ -1,7 +1,7 @@
 ---
 name: backend-auth
 description: >-
-  Identity, permission and tenant rules for Arnfar Bun + Elysia backends: CIAM session verification with ciamGuard from @arnfar-platform/ciam-client in apps (never a local JWT secret), API-key routes with requireApiKey and requirePermission from @arnfar-platform/shared in modules, tenant context from x-hof-id / x-com-id / x-branch-id bound to the verified user's Organization memberships, menu and action permissions, Subscription entitlements and quotas (quota-guard, 402), outbound service calls with x-api-key, and failing closed when a dependency is down. Use it for any task that protects a route, checks a role or permission, scopes data to a head office, company or branch, calls or exposes an internal API, or enforces a plan limit, even when the plan names only the endpoint.
+  Auth, permission, tenant rules in Arnfar Bun + Elysia backends (CIAM, API keys). Use when protecting a route, checking a role or permission, scoping data to a head office, company or branch, calling or exposing an internal API, or enforcing a quota or plan limit, even if only the endpoint is named.
 ---
 
 # Auth, permissions and tenancy
@@ -92,3 +92,15 @@ For each protected route, through `app.handle(...)` with fake guards and clients
 - a row of another tenant by id → 404;
 - over the quota → 402, and usage reported after a successful write;
 - the actor stored is `user.userId`, whatever `x-user-id` says.
+
+## 8. Checklist
+
+- [ ] Every user route sits behind `serviceAuth`; no local token check (`JWT_SECRET`, `jsonwebtoken`); `publicPaths` not widened; a public-path handler that needs a user throws `UnauthorizedError` on an empty `user.userId` (section 1)
+- [ ] `/internal/*` routes take `requireApiKey` then `requirePermission`; never public or open to a user session alone (section 1)
+- [ ] A route on tenant data sits behind the tenant guard and reads the tenant once through `tenantOf(headers)`; no tenant or actor from the body, a raw header or a default (`?? "system"`); the actor is `user.userId` (sections 2, 6)
+- [ ] Every repository method on tenant data takes the `Tenant` and filters by it; another tenant's row is not found (section 2)
+- [ ] A new route has its menu-access rule in the same task; no owner or admin bypass in a handler; `requireRole` only for platform roles; a permission source that is down fails closed with 503 (section 3)
+- [ ] A counted feature is gated on the server (`membershipCheck` before `quotaFor`, 402 over the limit) and reports usage after the write; a new write route sits behind the billing lock guard; the SDK's fail-open policy is not changed (section 4)
+- [ ] A call to another service uses the repo's one client helper, with a timeout and a base URL from a lazy getter; a non-2xx answer becomes a typed error, never the module's raw body; the user's cookie or token is not forwarded (section 5)
+- [ ] No token, cookie, API key or Vault value logged or returned; no guard error caught and ignored; no "dev mode" that skips a guard (section 6)
+- [ ] Tests per protected route: 401, 403 for another tenant, 403 without the action, 404 for another tenant's row, 402 over the quota; the stored actor is `user.userId` (section 7)

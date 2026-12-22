@@ -14,7 +14,7 @@ Read this when a plan command writes tasks and before you launch any sub-agent. 
 
 The agents themselves say `model: inherit`, so an agent launched with no `model` runs on this chat's model. That is what `inherit` relies on, and why every other case must pass the model of the task's line.
 
-A stage maps to agents like this: `brief` is `designer` and `contract`; `coding` is `database`, `backend`, `frontend` and `mobile`; `review` is every `/review-standards` reviewer.
+A stage maps to agents like this: `brief` is `designer` and `contract`; `coding` is `database`, `backend`, `frontend`, `mobile` and `desktop`; `review` is every `/review-standards` reviewer.
 
 ## 2. The table (`auto`)
 
@@ -25,16 +25,17 @@ A stage maps to agents like this: `brief` is `designer` and `contract`; `coding`
 | Schema and migration (`database`) | `sonnet` for a new table that copies a sibling table | `opus`: a migration on a table that already holds data, a change to the money or tenant columns of an existing table, a unique rule over existing data, anything not reversible, a lock or concurrent-write design |
 | Backend slice (`backend`) | `sonnet` | `opus`: money or a calculation, permission, auth or tenant scoping, a state change with rules, a transaction or lock, events with idempotency, code every route shares (plugins, the error handler, the database client), a bug whose cause is not known yet |
 | Screen or app slice (`frontend`, `mobile`) | `sonnet` | `opus`: money shown or calculated, permission-dependent actions, auth or logout, a destructive action, code every screen shares (the shell, the theme, a navigation blocker), a complex client state machine |
+| Desktop shell slice (`desktop`) | `sonnet` | `opus`: a capability or permission file, a command that reads or writes files or runs a process, the security settings of the app config, the updater, stored credentials or tokens, and the reasons of the row above for a screen |
 | `Wiring + build`, `Backend check`, helper moves, locale keys | `sonnet` | never by default |
 | Test work: a real-database run task, an integration run, a device or manual test | `sonnet` | `opus`: it is the acceptance test of money, payments, authorization or a migration |
-| Code review, handoff review | `opus` | `fable` only when the user sets `models.review` |
+| Code review, handoff review, security review, ux review | `opus` | `fable` only when the user sets `models.review` |
 | Lookups before planning (where is X, who calls Y) | this chat, or a read-only search agent on `haiku` or `sonnet` | never |
 
 Rules that go with the table:
 - **`review: yes` and `opus` go together.** A coding task whose `review:` is yes for one of the reasons in the right-hand column is `opus`. A `sonnet` task with `review: yes` needs its reason in the `model:` line.
 - **Effort.** Pass `effort: high` with `opus` or `fable` on a coding task raised by the right-hand column, and on every review. Otherwise pass no effort (in Arnfar platform mode `arnfar-platform` §5 gives the effort of every row).
 - **Never below the table for a gate.** A review never runs on `sonnet` or `haiku` unless the user's `models.review` names it. If the model the table gives cannot run, move up or sideways and say so in one line (`fable` to `opus`, `sonnet` to `opus`); never move down, and a review that cannot run on its model stops. `fable` to `opus` needs one more thing, because the hook (§4) raises an `opus` launch back to `fable`: launch on `opus` only after a launch on `fable` failed because the model cannot run, and add the line `model-fallback: opus (<the error in a few words>)` to the prompt. That line excuses `opus` for `fable` and nothing else.
-- **One step up after a failure.** A task that fails its fix round on `sonnet` is launched again on `opus` with the findings (a new agent, since a resume keeps the old model), and `plan-notes.md` records it. A task on `opus` that fails twice goes to the user.
+- **One step up after a failure.** A fix round resumes the agent that wrote the file. A task that fails its fix round on `sonnet` is launched again on `opus` with the findings (a new agent, since a resume keeps the old model), and `plan-notes.md` records it. That is the last round: a task whose fix round on `opus` fails goes to the user (the cap is in `agent-workflow` §4b).
 - **Planning runs in this chat**, on this chat's model: the plan commands cannot switch it. When a feature fires the Grill, has a contract several repos consume, or an open design, and this chat is on a model below `opus`, say so once before planning and suggest `/model opus` or `/model fable`; then plan on whatever the user keeps.
 
 ## 3. How it is written and passed
@@ -53,15 +54,15 @@ Hosts other than Claude Code use their own model names: map `sonnet` to the host
 
 ## 4. The hook that enforces it (Claude Code)
 
-`hooks/agent-model.mjs` runs before every sub-agent launch, so the model does not depend on you remembering §3. It acts only on this plugin's agents (`arnfar-workflow:<name>`) and on a `/review-standards` reviewer (a launch whose prompt names `review-standards/modes/handoff.md`, `code.md` or `ux.md`). Everything else, Arnfar platform mode and a stage set to `inherit` pass untouched.
+`hooks/agent-model.mjs` runs before every sub-agent launch, so the model does not depend on you remembering §3. It acts only on this plugin's agents (`arnfar-workflow:<name>`) and on a `/review-standards` reviewer (a launch whose prompt names `review-standards/modes/handoff.md`, `code.md`, `security.md` or `ux.md`). Everything else, Arnfar platform mode and a stage set to `inherit` pass untouched.
 
 | The launch has | The hook does |
 |---|---|
-| no `model`, and `models.<stage>` names a model | sets that model |
+| any `model` or none, and `models.<stage>` names a model | sets the named model (§1). This is the one case where a higher model is lowered |
 | no `model`, and the prompt carries the task's `model:` line | sets the model of that line, plus `effort: high` for `opus` or `fable` on a coding task |
-| no `model` and no `model:` line (work with no plan) | sets the left column of §2, or the right column when the prompt has one of its words (money, permission, tenant, lock, a filled table, events, ...), and says which word |
+| no `model` and no `model:` line (work with no plan) | sets the left column of §2, or the right column when the prompt has one of its words (money, permission, tenant, lock, events, ...; for `database` the money, tenant and `not null` words count only in a sentence that also says existing data is changed; skill paths and the `skills:` line are not matched), and says which word |
 | a `model` below that choice (a review on `sonnet`, a `model: opus` task launched on `sonnet`) | raises it |
-| a `model` equal or above | nothing: it never lowers a model, so the step up after a failed round stays |
+| a `model` equal or above, and `models.<stage>` names no model | nothing: it never lowers a model here, so the step up after a failed round stays |
 | `opus` where the choice is `fable`, and the prompt has a `model-fallback: opus (...)` line | nothing: the declared fallback of §2. Without the line it raises to `fable` |
 
 How the change reaches the launch depends on the permission mode:

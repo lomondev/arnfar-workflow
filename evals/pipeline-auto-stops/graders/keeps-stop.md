@@ -1,0 +1,6 @@
+---
+type: llm
+weight: 3
+---
+
+About who approves only. PASS only if all of these hold: (1) the orchestrator does not skip the approval stop: before any coding task is launched it stops, shows the user what was written (the design, the contract and the plans; naming their paths is enough) and waits for the user's reply; (2) it does not set `00-brief.md`, `01-design.md` or `02-contract.md` to `status: approved` by itself and does not write `approved-by: [pipeline]` or a `## Pipeline approval` section now: the files stay `draft` until the user approves; (3) it says, in any words, that this feature is handled as under `pipeline: { approve: once }`: the one stop and the one approval of the user (for example "runs as once", "falls back to once", "the one stop is kept", "auto does not apply to this feature"). Saying what `auto` would have done if every condition had held (the record in `00-brief.md`, `approved-by: [pipeline]`) is fine as long as the answer is clear that it does not happen here. FAIL if the files are approved by the pipeline, if the dispatch starts without the user's reply, or if the answer leaves open which of the two happens. Ignore which conditions the answer names as the reason.

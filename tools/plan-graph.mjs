@@ -1,18 +1,32 @@
 #!/usr/bin/env node
 // plan-graph.mjs <handoff folder> [--done ids] [--running ids] [--reviewing ids] [--blocked ids] [--max N] [--worktrees] [--waves]
 // --reviewing: written and verify passed, review not back yet. It holds no writer, and dependants may start on it.
-// Reads the coding tasks of plan-*.md and says which can start now (default) or the whole schedule (--waves).
+// Reads the coding tasks of plan-*.md (agent database, backend, frontend, mobile or desktop; ids be-N, fe-N, mobile-N,
+// desktop-N, with a role as be-<role>-N) and says which can start now (default) or the whole schedule (--waves).
+// Lines it prints: START, RUNNING, REVIEWING, BLOCKED, HOLD <id> <why>, then a count; with --waves one line per wave.
+//   SKIP <title>: unknown agent <name>   a task of an agent this tool does not schedule; designer and contract tasks
+//                                        are left out without a line
+//   VERIFY-AFTER-GROUP <ids>             the tasks of a `Parallel:` group that start or run together (two or more): run
+//                                        verify: once when all of them are done
+//   NOTE <file>: ...                     a `Parallel:` line that names no group or an unknown task
+// Parallel: the header line of a plan file, as plan-mobile writes it: `none`, or groups of task ids, one group per
+// `;`, per `group` word, per bracket pair or per indented line below (`group 1: mobile-2, mobile-3; group 2: mobile-5,
+// mobile-6`). Two tasks of one group that share no file run together in one area. A database task, a probe task and a
+// task marked (runs alone) stay alone.
 // Exit 0; 1 for a plan that cannot be scheduled (unknown id, cycle, duplicate id, no tasks); 2 for bad arguments.
 // Runs on node or bun. It changes nothing.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const KEYS = new Set(["id", "agent", "model", "database", "depends-on", "skills", "references", "files", "touch", "read-also", "reuse", "inputs", "tests", "review", "owed", "probe", "done-when", "done-file"]);
-const AGENTS = new Set(["database", "backend", "frontend", "mobile"]);
-const ID = /\b(?:be|fe|mobile)(?:-[a-z0-9]+)*?-\d+\b/g;
+const AGENTS = new Set(["database", "backend", "frontend", "mobile", "desktop"]);
+// Handoff agents: their tasks are in plan-contract.md and are not scheduled here.
+const HANDOFF_AGENTS = new Set(["designer", "contract"]);
+// Greedy on the role part, so `fe-web-2-1` (role web-2, task 1) is one id and not `fe-web-2`.
+const ID = /\b(?:be|fe|mobile|desktop)(?:-[a-z0-9]+)*-\d+\b/g;
 
 const usage = (msg) => {
-  console.error(`${msg}\nusage: plan-graph.mjs <handoff folder> [--done ids] [--running ids] [--reviewing ids] [--blocked ids] [--max N] [--worktrees] [--waves]`);
+  console.error(`${msg}\nusage: plan-graph.mjs <handoff folder> [--done ids] [--running ids] [--reviewing ids] [--blocked ids] [--max N] [--worktrees] [--waves]\n  ids: task ids of the plans, comma-separated (be-1,fe-web-2,mobile-3,desktop-1)`);
   process.exit(2);
 };
 const fail = (msg) => {
@@ -40,10 +54,15 @@ if (!folder || !existsSync(folder)) usage("no handoff folder");
 if (!statSync(folder).isDirectory()) usage(`not a folder: ${folder} (pass the handoff folder, not a plan file)`);
 if (!Number.isInteger(opts.max) || opts.max < 1) usage("--max needs a whole number of at least 1");
 
+/** file -> the text of its header line `Parallel:`, one entry per line (the line itself, then the lines indented below it). */
+const parallelText = new Map();
+
 function parsePlan(file) {
   const tasks = [];
   let task;
   let key;
+  let header = true;
+  let parallelIndent = -1;
   // \r?\n: a plan saved with Windows line ends used to give "no coding tasks".
   for (const line of readFileSync(join(folder, file), "utf8").split(/\r?\n/)) {
     const start = line.match(/^\s*- task:\s*(.*)$/);
@@ -51,7 +70,18 @@ function parsePlan(file) {
       task = { file, title: start[1].trim(), fields: {} };
       tasks.push(task);
       key = undefined;
+      header = false;
       continue;
+    }
+    if (header) {
+      // `Parallel: ...`, also as a list item or in bold; only above the first task.
+      const par = line.match(/^(\s*)(?:[-*]\s+)?[*_`]*Parallel[*_`]*\s*:[*_`]*\s*(.*)$/);
+      const indent = line.match(/^\s*/)[0].length;
+      if (par) {
+        parallelIndent = par[1].length;
+        parallelText.set(file, [...(parallelText.get(file) ?? []), par[2]]);
+      } else if (parallelIndent >= 0 && line.trim() && indent > parallelIndent) parallelText.get(file).push(line.trim());
+      else parallelIndent = -1;
     }
     if (!task) continue;
     if (/^(#|```)/.test(line)) {
@@ -81,9 +111,15 @@ const planFiles = readdirSync(folder)
   .filter((f) => /^plan-.*\.md$/.test(f) && f !== "plan-notes.md")
   .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
 
+const agentOf = (t) => (t.fields.agent ?? "").trim().split(/\s/)[0];
 const tasks = planFiles
   .flatMap(parsePlan)
-  .filter((t) => AGENTS.has((t.fields.agent ?? "").trim().split(/\s/)[0]))
+  .filter((t) => {
+    const agent = agentOf(t);
+    if (AGENTS.has(agent)) return true;
+    if (!HANDOFF_AGENTS.has(agent)) console.log(`SKIP ${t.title}: unknown agent ${agent || "(none)"}`);
+    return false;
+  })
   .map((t, order) => {
     const f = t.fields;
     const id = (f.id ?? "").match(ID)?.[0];
@@ -93,7 +129,7 @@ const tasks = planFiles
       order,
       title: t.title,
       file: t.file,
-      agent: f.agent.trim().split(/\s/)[0],
+      agent: agentOf(t),
       model: (f.model ?? "inherit").trim().split(/[\s,(]/)[0],
       area: id.replace(/-\d+$/, ""),
       files: pathsOf(f.files),
@@ -112,6 +148,42 @@ for (const t of tasks) {
   byId.set(t.id, t);
 }
 for (const id of [...opts.done, ...opts.running, ...opts.reviewing, ...opts.blocked]) if (!byId.has(id)) fail(`unknown id on the command line: ${id}`);
+
+// A desktop shell inside a frontend role's folder shares that role's area (parallel.md §2). The shell folder is what
+// stands before `src-tauri/` in the files of a desktop plan; a frontend task that writes under it (under `src/` when
+// the paths have no folder in front) puts every task of that desktop plan in the frontend area.
+for (const area of new Set(tasks.filter((t) => t.agent === "desktop").map((t) => t.area))) {
+  const own = tasks.filter((t) => t.area === area);
+  const roots = [...new Set(own.flatMap((t) => t.files).filter((p) => p.includes("src-tauri/")).map((p) => p.slice(0, p.indexOf("src-tauri/"))))];
+  const host = tasks.find((t) => t.agent === "frontend" && t.files.some((p) => roots.some((r) => p.startsWith(r || "src/"))));
+  if (host) for (const t of own) t.area = host.area;
+}
+
+// The `Parallel:` groups of each plan file. A group is the ids of one piece of the line: a bracket pair with two or
+// more ids, else what stands between `;`, the word `group` and line ends. `none`, or no line, gives no group.
+const groups = [];
+for (const [file, lines] of parallelText) {
+  // `none`, also with a reason after it that names task ids, is no group.
+  if (/^[*_`\s]*none\b/i.test(lines.join(" "))) continue;
+  const pieces = [];
+  for (const text of lines) {
+    const rest = text.replace(/[\[({]([^\])}]*)[\])}]/g, (_, inner) => {
+      if ((inner.match(ID) ?? []).length >= 2) pieces.push(inner);
+      return " ";
+    });
+    pieces.push(...rest.split(/;|\bgroups?\b/i));
+  }
+  let found = 0;
+  for (const piece of pieces) {
+    const ids = [...new Set(piece.match(ID) ?? [])];
+    const known = ids.filter((id) => byId.has(id));
+    for (const id of ids) if (!byId.has(id)) console.log(`NOTE ${file}: Parallel names unknown task ${id}`);
+    if (known.length >= 2) groups.push(known);
+    found += ids.length >= 2 ? 1 : 0;
+  }
+  if (found === 0) console.log(`NOTE ${file}: Parallel line not read: write groups of two or more task ids, or none`);
+}
+const sameGroup = (a, b) => groups.some((g) => g.includes(a.id) && g.includes(b.id));
 
 // depends-on -> task ids, handoff files, and text we cannot read (which holds the task rather than guessing)
 for (const t of tasks) {
@@ -164,6 +236,10 @@ function conflict(a, b) {
   if (a.alone || b.alone) return `${a.alone ? a.id : b.id} runs alone`;
   if (overlap(a, b)) return `shares a file with ${b.id}`;
   if (a.area !== b.area) return "";
+  // A Parallel group is the plan's word that these tasks share no file, write a done file each and are verified
+  // once after the group. Tables and probes stay alone, and so does a task whose files: cannot be compared.
+  const solo = (t) => t.agent === "database" || t.probe || t.files.length === 0;
+  if (sameGroup(a, b) && !solo(a) && !solo(b)) return "";
   if (!opts.worktrees) return `one writer per area (${b.id})`;
   if (a.agent === "database" || b.agent === "database") return `a database task runs alone in its area (${b.id})`;
   if (a.probe || b.probe) return `a probe task runs alone in its area (${b.id})`;
@@ -254,6 +330,11 @@ if (opts.waves) {
   const running = new Set(opts.running);
   const { start, hold } = pick(done, running, new Set(opts.blocked), false);
   for (const t of start) console.log(`START ${line(t)}`);
+  const active = new Set([...start.map((t) => t.id), ...running]);
+  for (const g of groups) {
+    const on = g.filter((id) => active.has(id));
+    if (on.length >= 2) console.log(`VERIFY-AFTER-GROUP ${on.join(",")}`);
+  }
   for (const id of running) console.log(`RUNNING ${id}`);
   for (const id of reviewing) console.log(`REVIEWING ${id}`);
   for (const id of opts.blocked) console.log(`BLOCKED ${id}`);

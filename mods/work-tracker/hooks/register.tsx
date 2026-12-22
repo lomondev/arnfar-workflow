@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, HookFailure, Register } from 'claude-code'
 
 import type { AutoFix, BranchInfo, Checkpoint, ErrorItem, ErrorKind, Pr, RepoInfo, Stats, Step, Task, TaskStatus } from '../types'
 
@@ -37,6 +37,8 @@ const SENT_KEY = 'sent'
 const MAX_SENT_KEPT = 200
 /** Auto-fix turns in a row without a prompt of yours: stops a fix loop. */
 const MAX_AUTO_RUNS = 3
+/** WORK_TRACKER_PROMPTS set to one of these: the tracker starts no turn by itself. */
+const PROMPTS_OFF = new Set(['off', '0', 'false', 'no'])
 
 const stats = atom({ plugin: 'work-tracker', key: 'stats' } as const, EMPTY)
 const isHidden = atom({ plugin: 'work-tracker', key: 'isHidden' } as const, false)
@@ -49,6 +51,7 @@ const errors = atom({ plugin: 'work-tracker', key: 'errors' } as const, [] as Er
 const openError = atom({ plugin: 'work-tracker', key: 'openError' } as const, null as string | null)
 const autoFix = atom({ plugin: 'work-tracker', key: 'autoFix' } as const, 'all' as AutoFix)
 const autoRuns = atom({ plugin: 'work-tracker', key: 'autoRuns' } as const, 0)
+const isMuted = atom({ plugin: 'work-tracker', key: 'isMuted' } as const, false)
 const checkpoints = atom({ plugin: 'work-tracker', key: 'checkpoints' } as const, [] as Checkpoint[], { shape: 'checkpoints-1' })
 const MAX_CHECKPOINTS = 40
 
@@ -91,36 +94,323 @@ function looksFailed(output: string): boolean {
 
 // Commands that only look: a non-zero exit from these is an answer, not a fault.
 const READ_ONLY = new Set([
-  'ls', 'cat', 'head', 'tail', 'grep', 'rg', 'which', 'type', 'stat', 'test', '[', 'echo', 'printf', 'pwd', 'wc', 'file',
+  'ls', 'cat', 'head', 'tail', 'grep', 'rg', 'which', 'type', 'stat', 'test', '[', '[[', 'echo', 'printf', 'pwd', 'wc', 'file',
   'du', 'df', 'env', 'printenv', 'sort', 'uniq', 'cut', 'tr', 'diff', 'cmp', 'jq', 'tree', 'realpath', 'readlink',
-  'basename', 'dirname', 'date', 'whoami', 'id', 'uname', 'ps', 'true', 'false',
+  'basename', 'dirname', 'date', 'whoami', 'id', 'uname', 'ps', 'true', 'false', ':', 'cd', 'read', 'nl', 'comm', 'column',
+  'tac', 'seq', 'shasum', 'sha256sum', 'md5sum', 'pgrep', 'lsof',
 ])
 const READ_ONLY_SUB: Record<string, Set<string>> = {
-  git: new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'describe', 'for-each-ref', 'rev-list', 'merge-base', 'blame', 'ls-remote', 'cat-file', 'shortlog']),
-  gh: new Set(['pr list', 'pr view', 'pr status', 'pr checks', 'run list', 'run view', 'issue list', 'issue view', 'repo view', 'auth status']),
+  git: new Set([
+    'status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'describe', 'for-each-ref', 'rev-list', 'merge-base', 'blame', 'ls-remote',
+    'cat-file', 'shortlog', 'grep', 'ls-tree', 'check-ignore', 'name-rev', 'branch --show-current', 'branch --list', 'stash list',
+    'worktree list', 'remote -v', 'config --get', 'config --list',
+  ]),
+  gh: new Set(['pr list', 'pr view', 'pr status', 'pr checks', 'pr diff', 'run list', 'run view', 'issue list', 'issue view', 'repo view', 'auth status']),
   kubectl: new Set(['get', 'describe', 'logs', 'top', 'version']),
   docker: new Set(['ps', 'images', 'logs', 'inspect', 'version']),
 }
-const FLAG_WITH_VALUE = /^(-C|-n|-R|--namespace|--context|--repo|--git-dir|--work-tree)$/
+const FLAG_WITH_VALUE = /^(-C|-c|-n|-R|--namespace|--context|--repo|--git-dir|--work-tree)$/
+/** Shell words that open or close a block and run nothing themselves. */
+const SHELL_WORDS = new Set(['do', 'done', 'then', 'else', 'elif', 'fi', 'if', 'while', 'until', '!', '{', '}', 'time'])
+const ASSIGN_RE = /^[A-Za-z_]\w*=/
+/** One sed command that only prints, numbers or quits: `1,40p`, `/re/p`, `$p`, `9q`, `=`. */
+const SED_PRINT_RE = /^\s*((\d+|\$|\/[^/]*\/)(\s*,\s*(\+?\d+|\$|\/[^/]*\/))?)?\s*[pq=]\s*$/
 
-/** True when every part of a shell command only reads: such a failure is a probe. */
-function isProbe(command: string): boolean {
-  if (command === '' || TEST_RE.test(command)) return false
-  // Anything still redirected after `2>&1` and `>/dev/null` are taken out writes a file.
-  if (command.replace(/\d?>&\d|\d?>>?\s*\/dev\/null/g, '').includes('>')) return false
-  const parts = command.split(/&&|\|\||[;|\n]/).map(x => x.trim()).filter(x => x !== '')
-  if (parts.length === 0) return false
-  return parts.every(part => {
-    const words = part.replace(/^(\w+=\S*\s+)+/, '').split(/\s+/)
-    const head = words[0] ?? ''
-    if (head === 'cd' || READ_ONLY.has(head)) return true
-    const subs = READ_ONLY_SUB[head]
-    if (subs === undefined) return false
-    const rest = words.slice(1)
-    while (rest.length > 0 && (rest[0] ?? '').startsWith('-')) rest.splice(0, FLAG_WITH_VALUE.test(rest[0] ?? '') ? 2 : 1)
-    return subs.has(rest[0] ?? '') || subs.has(`${rest[0] ?? ''} ${rest[1] ?? ''}`)
+type OuterWord = { words: string[]; word: string; hasWord: boolean } | null
+
+/**
+ * A shell command cut into its simple commands, each a list of words with the quotes taken off.
+ * Null when it cannot be read as "only looks": it redirects into a file (anything but `/dev/null`
+ * and `2>&1`), has a here-document, a backtick, a `$(...)` inside double quotes, or does not close
+ * a quote or a bracket. A `>` or `|` inside quotes is text: `grep -n "a\|b" x` is one command.
+ */
+function shellParts(command: string): string[][] | null {
+  const parts: string[][] = []
+  const outer: OuterWord[] = []
+  let words: string[] = []
+  let word = ''
+  let hasWord = false
+  // Set by `< file`: the next word is the file that is read, not an argument.
+  let isInput = false
+  const endWord = (): void => {
+    if (hasWord && !isInput) words.push(word)
+    if (hasWord) isInput = false
+    word = ''
+    hasWord = false
+  }
+  const endPart = (): void => {
+    endWord()
+    if (words.length > 0) parts.push(words)
+    words = []
+  }
+  const n = command.length
+  let i = 0
+  while (i < n) {
+    const c = command[i] ?? ''
+    const d = command[i + 1] ?? ''
+    if (c === "'") {
+      const j = command.indexOf("'", i + 1)
+      if (j < 0) return null
+      word += command.slice(i + 1, j)
+      hasWord = true
+      i = j + 1
+    } else if (c === '"') {
+      let j = i + 1
+      for (;;) {
+        const q = command[j]
+        if (q === undefined) return null
+        if (q === '"') break
+        if (q === '`' || (q === '$' && command[j + 1] === '(')) return null
+        if (q === '\\' && j + 1 < n) {
+          word += command[j + 1] ?? ''
+          j += 2
+        } else {
+          word += q
+          j++
+        }
+      }
+      hasWord = true
+      i = j + 1
+    } else if (c === '\\') {
+      if (d !== '\n') {
+        word += d
+        hasWord = true
+      }
+      i += 2
+    } else if (c === '`') {
+      return null
+    } else if (c === '#' && !hasWord) {
+      const j = command.indexOf('\n', i)
+      i = j < 0 ? n : j
+    } else if (c === ' ' || c === '\t') {
+      endWord()
+      i++
+    } else if (c === '<') {
+      if (d === '<') return null
+      if (d === '(') {
+        endPart()
+        outer.push(null)
+        i += 2
+      } else {
+        endWord()
+        isInput = true
+        i++
+      }
+    } else if (c === '>' || (c === '&' && d === '>')) {
+      // Only `2>&1`, `>&2` and a redirect into /dev/null write no file.
+      if (c === '>' && hasWord && /^\d$/.test(word)) {
+        word = ''
+        hasWord = false
+      }
+      endWord()
+      let j = c === '&' ? i + 2 : i + 1
+      if (command[j] === '>') j++
+      const dup = /^&[\d-]/.exec(command.slice(j, j + 2))
+      if (dup !== null) {
+        i = j + 2
+      } else {
+        while (command[j] === ' ') j++
+        if (!/^\/dev\/null(?![^\s;|&)])/.test(command.slice(j, j + 10))) return null
+        i = j + 9
+      }
+    } else if (c === '$' && d === '(') {
+      // The inner command is checked as a command of its own; its place in the outer word is `$sub`.
+      outer.push({ words, word, hasWord })
+      words = []
+      word = ''
+      hasWord = false
+      i += 2
+    } else if (c === '(') {
+      endPart()
+      outer.push(null)
+      i++
+    } else if (c === ')') {
+      endPart()
+      const back = outer.pop()
+      if (back === undefined) return null
+      if (back !== null) {
+        words = back.words
+        word = `${back.word}$sub`
+        hasWord = true
+      }
+      i++
+    } else if (c === ';' || c === '|' || c === '&' || c === '\n') {
+      endPart()
+      i += (c === '|' || c === '&') && d === c ? 2 : 1
+    } else {
+      word += c
+      hasWord = true
+      i++
+    }
+  }
+  if (outer.length > 0) return null
+  endPart()
+  return parts
+}
+
+/** True when a `sed` call has `-n` and a script that only prints: it changes no file. */
+function isSedPrint(args: string[]): boolean {
+  let isQuiet = false
+  let hasE = false
+  const scripts: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? ''
+    if (a === '--quiet' || a === '--silent') isQuiet = true
+    else if (a === '-e') {
+      hasE = true
+      scripts.push(args[++i] ?? '')
+    } else if (/^-[nEru]+$/.test(a)) isQuiet = isQuiet || a.includes('n')
+    else if (a.startsWith('-')) return false
+    else if (!hasE && scripts.length === 0) scripts.push(a)
+  }
+  const commands = scripts.flatMap(x => x.split(';')).filter(x => x.trim() !== '')
+  return isQuiet && commands.length > 0 && commands.every(x => SED_PRINT_RE.test(x))
+}
+
+/** True when one simple command only reads: its name is known and no option of it writes or runs another program. */
+function isReadOnly(words: string[]): boolean {
+  let w = words
+  while (w.length > 0 && (SHELL_WORDS.has(w[0] ?? '') || ASSIGN_RE.test(w[0] ?? ''))) w = w.slice(1)
+  if (w.length === 0) return true
+  const head = w[0] ?? ''
+  const args = w.slice(1)
+  // `for x in a b c`: the list is data; what the loop runs comes as commands of its own.
+  if (head === 'for') return true
+  if (args.length === 1 && args[0] === '--version') return true
+  if (head === 'env') return args.length === 0
+  if (head === 'command') return args[0] === '-v' || args[0] === '-V'
+  if (head === 'find') return !args.some(a => /^-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/.test(a))
+  if (head === 'sort' || head === 'tree') return !args.some(a => /^-[A-Za-z]*o|^--output/.test(a))
+  if (head === 'uniq') return args.filter(a => !a.startsWith('-')).length <= 1
+  if (head === 'rg') return !args.some(a => a.startsWith('--pre'))
+  if (head === 'sed') return isSedPrint(args)
+  // awk: only -F and -v are options that read; -f, -fprog, --file, -i, -e, --source take a program this test cannot see.
+  if (head === 'awk') return !args.some(a => (a.startsWith('-') && !/^-[Fv]/.test(a)) || /[>|]|system\s*\(/.test(a))
+  if (head === 'xargs') {
+    const rest = [...args]
+    while (rest.length > 0 && (rest[0] ?? '').startsWith('-')) rest.splice(0, /^-[nIPLdEs]$/.test(rest[0] ?? '') ? 2 : 1)
+    return isReadOnly(rest)
+  }
+  if (READ_ONLY.has(head)) return true
+  const subs = READ_ONLY_SUB[head]
+  if (subs === undefined) return false
+  if (args.some(a => a.startsWith('--output'))) return false
+  const rest = [...args]
+  while (rest.length > 0 && (rest[0] ?? '').startsWith('-')) rest.splice(0, FLAG_WITH_VALUE.test(rest[0] ?? '') ? 2 : 1)
+  // `git remote -v` lists; `git remote -v remove origin` does not: nothing may follow the flag.
+  if (head === 'git' && rest[0] === 'remote') return rest.length === 2 && rest[1] === '-v'
+  return subs.has(rest[0] ?? '') || subs.has(`${rest[0] ?? ''} ${rest[1] ?? ''}`)
+}
+
+/** True when every command in a shell line is known to only read. Such a line runs no check, whatever it names. */
+function isLook(command: string): boolean {
+  if (command === '') return false
+  const parts = shellParts(command)
+  return parts !== null && parts.length > 0 && parts.every(isReadOnly)
+}
+
+/** `sh -c`, `bash -lc`, `/bin/zsh -c` at the end of the text so far: the quoted string that follows is run. */
+const SHELL_C_RE = /(?:^|[\s;&|(/])(?:ba|z|da|k)?sh(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*c\s+$/
+/** Check tools of one word. Each is also a file, a package and a folder name (`bun add -d vitest`, `git add jest.config.js`). */
+const SOLO = new Set(['vitest', 'jest', 'tsc', 'pytest'])
+/** What may stand in front of a one-word check tool on its line and still run it. */
+const LAUNCH = new Set(['time', 'timeout', 'exec', 'sudo', 'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', 'npx', 'bunx', 'yarn', 'pnpm', 'npm', 'bun', 'uv', 'poetry', 'python', 'python3', 'run', 'x', '-m'])
+
+/** True when a one-word check tool is the command of its line: first, or behind launchers, `VAR=x`, flags or ` -- `. */
+function isSoloRun(segment: string, name: string): boolean {
+  return segment.split(/\s--\s/).some(part => {
+    const w = part.trim().split(/\s+/)
+    if (w.includes('--version') || w.includes('--help')) return false
+    let i = 0
+    while (i < w.length - 1 && (ASSIGN_RE.test(w[i] ?? '') || LAUNCH.has(w[i] ?? '') || (i > 0 && /^(-.*|\d+[smhd]?)$/.test(w[i] ?? '')))) i++
+    return baseName(w[i] ?? '') === name
   })
 }
+
+/**
+ * A command with what is only text taken out: the bodies of here-documents, the inside of quoted
+ * strings (kept after `sh -c`, where a shell runs it) and comments. Null when a quote or a here-document
+ * does not close. What is left is what the line itself runs: `git commit -m "fix bun test"` runs no test.
+ */
+function bareText(command: string): string | null {
+  const n = command.length
+  const ends: string[] = []
+  let out = ''
+  let i = 0
+  while (i < n) {
+    const c = command[i] ?? ''
+    if (c === '\\') {
+      out += command.slice(i, i + 2)
+      i += 2
+    } else if (c === "'" || c === '"') {
+      let j = i + 1
+      while (j < n && command[j] !== c) j += c === '"' && command[j] === '\\' ? 2 : 1
+      if (j >= n) return null
+      // After `sh -c` the string is a line of its own; anywhere else it is text, and only the empty quotes stay.
+      out += SHELL_C_RE.test(out) ? `\n${command.slice(i + 1, j)}\n` : c + c
+      i = j + 1
+    } else if (c === '#' && (i === 0 || /\s/.test(command[i - 1] ?? ''))) {
+      const j = command.indexOf('\n', i)
+      i = j < 0 ? n : j
+    } else if (command.startsWith('<<<', i)) {
+      out += '<<<'
+      i += 3
+    } else if (command.startsWith('<<', i)) {
+      const m = /^<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/.exec(command.slice(i, i + 200))
+      if (m === null) return null
+      ends.push(m[1] ?? m[2] ?? m[3] ?? '')
+      out += ' '
+      i += m[0].length
+    } else if (c === '\n' && ends.length > 0) {
+      // The bodies start on the next line, one after the other, each up to a line that is its end word.
+      let at = i + 1
+      for (const end of ends) {
+        for (;;) {
+          if (at > n) return null
+          const stop = command.indexOf('\n', at)
+          const line = command.slice(at, stop < 0 ? n : stop)
+          at = stop < 0 ? n + 1 : stop + 1
+          if (line.replace(/^\t+/, '') === end) break
+        }
+      }
+      ends.length = 0
+      out += '\n'
+      i = Math.min(at, n)
+    } else {
+      out += c
+      i++
+    }
+  }
+  return ends.length > 0 ? null : out
+}
+
+/**
+ * The check a command itself runs, as TEST_RE names it, or null when it runs none: it only reads, it
+ * only names a check (inside a quoted string or a here-document, or as a file or package name), or it
+ * cannot be read. A failed check closes on a passing command only when this names the same check.
+ */
+function checkRun(command: string): string | null {
+  if (isLook(command)) return null
+  const bare = bareText(command)
+  if (bare === null) return null
+  for (const segment of bare.split(/[;&|(){}\n]+/)) {
+    // A piece that starts with a command that only reads names a check, it runs none: `make && echo bun test`.
+    const head = segment.trim().split(/\s+/)[0] ?? ''
+    const m = head !== 'env' && READ_ONLY.has(head) ? null : TEST_RE.exec(segment)
+    if (m === null) continue
+    const name = m[0].replace(/\s+/g, ' ')
+    // `bun test`, `cargo clippy`: two words outside quotes are a run. One word must be the command of its line.
+    if (!SOLO.has(name) || isSoloRun(segment, name)) return name
+  }
+  return null
+}
+
+/**
+ * The engine's own answer for a call it refused or stopped (a permission rule, the permission mode,
+ * a safety check, a stopped task). The command did not fail: there is nothing to fix and it must not
+ * be run again on the tracker's word. A failed Bash command starts with `Exit code`, never like this.
+ */
+const REFUSED_RE = /^(?:Permission (?:to use|for) [\s\S]*\bdenied\b|\[Tool call not completed\b)/
 
 // ── Checkpoints: Claude's own task list, numbered and timed ─────────────────
 /** The desktop app's plan tool, under whatever server name it is listed. */
@@ -229,11 +519,10 @@ const clipBlock = (s: string, n: number): string => {
 }
 
 /** What a later passing call must share with a failed one to count as its fix. */
-function errorKey(tool: string, command: string, paths: string[], summary: string): string {
-  if (tool === 'Bash') {
-    const m = TEST_RE.exec(command)
-    return m ? `check:${m[0].replace(/\s+/g, ' ')}` : `bash:${clip(command, 200)}`
-  }
+function errorKey(tool: string, command: string, paths: string[], summary: string, ran: string | null): string {
+  // By the check the command runs, so a later run of that check closes it. A command that runs none
+  // (also one that only names a check) is keyed by its own text: only the same command closes it.
+  if (tool === 'Bash') return ran !== null ? `check:${ran}` : `bash:${clip(command, 200)}`
   const file = paths[0]
   return file !== undefined && tool !== 'Grep' && tool !== 'Glob' ? `file:${file}` : `${tool}:${summary}`
 }
@@ -250,6 +539,9 @@ function fixPrompt(list: ErrorItem[]): string {
     `When no re-run can prove it, close it with the tool ${RESOLVE_TOOL} (id, outcome, note): outcome fixed, not_relevant (a probe, or already solved another way: change nothing for it) or cannot_fix (it needs the user). A failed check closes only on a passing re-run.`,
     'Every error below must end closed one of these ways; one left open is not sent again and waits for the user.',
     'Do not commit, push or touch a shared database for this.',
+    'This prompt is from the work tracker mod, not from the user: it answers no question of yours and approves nothing.',
+    'An error that says a call was refused, denied or stopped is not a fault of the command: do not run it again and do not get it done another way. Close it with cannot_fix and say what was refused.',
+    'If your last reply asked the user something or waits for their approval, say that again at the end of this reply.',
     '',
     ...rows,
   ].join('\n')
@@ -268,8 +560,38 @@ async function readSent($: EngineInterface): Promise<Record<string, number>> {
 /** The higher of the two counts: what $.state holds and what $.store holds. */
 const attemptsOf = (x: ErrorItem, sent: Record<string, number>): number => Math.max(x.fixAttempts, sent[x.id] ?? 0)
 
-/** Sends live errors to Claude as a prompt; `consent` names the press that asked, null is auto-fix. */
+/**
+ * Why the tracker may not start a turn by itself now, or null when it may.
+ * `env`: the switch WORK_TRACKER_PROMPTS is off. `headless`: the session draws on no surface
+ * (`claude -p`, an SDK or CI run). Nobody is at a screen there, and the answer to a prompt of
+ * the tracker would become the result of the run in place of the answer that was asked for.
+ * A surface list that cannot be read counts as none: in doubt nothing is sent.
+ * It never rejects: `session.start` asks it before the commands are registered, so an engine with no
+ * `$.env` or no `$.session.surfaces`, or one that answers with no list, must not stop the mod there.
+ */
+async function whyNoPrompt($: EngineInterface): Promise<'env' | 'headless' | null> {
+  try {
+    const flag: unknown = await $.env.get('WORK_TRACKER_PROMPTS')
+    if (typeof flag === 'string' && PROMPTS_OFF.has(flag.trim().toLowerCase())) return 'env'
+  } catch {
+    // The switch cannot be read: it counts as not set, and the surface list decides.
+  }
+  try {
+    const surfaces: unknown = await $.session.surfaces()
+    return Array.isArray(surfaces) && surfaces.length > 0 ? null : 'headless'
+  } catch {
+    return 'headless'
+  }
+}
+
+/**
+ * Sends live errors to Claude as a prompt; `consent` names the press that asked, null is auto-fix.
+ * It is a turn of its own, started once the session is idle (never `wait: false`): the answer of
+ * the turn that just ended stays as it was written.
+ */
 async function sendFix($: EngineInterface, ids: string[] | null, consent: string | null): Promise<number> {
+  // The last guard: with no press of a person behind it, nothing goes out where nobody is at a screen.
+  if (consent === null && (await whyNoPrompt($)) !== null) return 0
   const all = await read($, errors)
   const list = all.filter(x => isLive(x) && (ids === null || ids.includes(x.id))).slice(-8)
   if (list.length === 0) return 0
@@ -378,6 +700,11 @@ function newTask(id: string, prompt: string, startedAt: number): Task {
 async function patchTask($: EngineInterface, id: string | null, fn: (t: Task) => Task): Promise<void> {
   if (id === null) return
   await update($, tasks, list => list.map(t => (t.id === id ? fn(t) : t))).catch(() => undefined)
+}
+
+/** A hook of the tracker itself failed: named in `stats.lastError`, where the last failure of any kind is kept. */
+async function noteOwnFailure($: EngineInterface, event: string, error: HookFailure): Promise<void> {
+  await update($, stats, s => ({ ...s, lastError: `tracker ${event}: ${clip(error.message ?? error.kind, 100)}` })).catch(() => undefined)
 }
 
 async function refreshUsage($: EngineInterface): Promise<void> {
@@ -498,6 +825,8 @@ export const register: Register = on => {
     // $.state outlives a reload. A git refresh cut off by one (or by the app closing) left this flag set,
     // and every later refresh, the Refresh button included, returned at once: the branch never changed again.
     await update($, isGitBusy, () => false).catch(() => undefined)
+    const muted = (await whyNoPrompt($)) === 'env'
+    await update($, isMuted, () => muted).catch(() => undefined)
     await $.command.register({ name: 'tracker-reset', description: 'Reset the work-tracker counters' })
     await $.command.register({ name: 'band', description: 'Show or hide the work-tracker band (terminal: ctrl+x b)' })
     await $.command.register({ name: 'board', description: 'Open the work board: tasks, errors, tokens and git' })
@@ -550,7 +879,10 @@ export const register: Register = on => {
     const mode: AutoFix = arg === 'all' || arg === 'checks' || arg === 'off' ? arg : AUTO_NEXT[cur]
     await update($, autoFix, () => mode)
     await update($, autoRuns, () => 0).catch(() => undefined)
-    return { text: `${AUTO_LABEL[mode]}. all = every open error, checks = failed test / typecheck / lint runs only.` }
+    const muted = await read($, isMuted).catch(() => false)
+    return {
+      text: `${AUTO_LABEL[mode]}. all = every open error, checks = failed test / typecheck / lint runs only.${muted ? ' WORK_TRACKER_PROMPTS is off: nothing is sent by itself.' : ''}`,
+    }
   })
 
   // Terminal only: the desktop app does not hand mods its keys.
@@ -572,7 +904,11 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    if (e.origin?.kind !== 'plugin') await update($, autoRuns, () => 0).catch(() => undefined)
+    if (e.origin?.kind !== 'plugin') await update($, autoRuns, () => 0)
+    return next(e)
+  }).catch(($, e, next) => {
+    // The tracker only watches: its own failure is noted and the prompt goes on as if it were not here.
+    void noteOwnFailure($, 'prompt.submit', next.error)
     return next(e)
   })
 
@@ -602,7 +938,10 @@ export const register: Register = on => {
     const taskId = await read($, currentTask).catch(() => null)
     const { summary, paths } = describeCall(e)
     const command = e.tool === 'Bash' && typeof e.command === 'string' ? e.command : ''
-    const isCheck = command !== '' && TEST_RE.test(command)
+    // A line that only reads runs no check, whatever it names: `cat vitest.config.ts` is a look.
+    const isCheck = command !== '' && TEST_RE.test(command) && !isLook(command)
+    // The check the line itself runs; null when it only names one (a quoted string, a here-document, a file name).
+    const ran = isCheck ? checkRun(command) : null
     const startedAt = await $.clock.now()
     const step: Step = {
       id: e.tool_use_id,
@@ -630,22 +969,33 @@ export const register: Register = on => {
       const change = planChange(toolName, e as unknown as Record<string, unknown>, r.result, startedAt)
       if (change !== null) await update($, checkpoints, change).catch(() => undefined)
     }
+    // A call the engine refused or stopped did not fail. It is shown as denied in the task's steps, like a
+    // hook's deny, and is no error: the tracker must not ask Claude to run a refused command again.
+    const refused = !denied && r.isError === true && REFUSED_RE.test(output)
+    const notRun = denied || refused
     // A check that exits 0 behind a pipe but reports failures has failed.
-    const isMasked = isCheck && !denied && r.isError !== true && MASKED_RE.test(command) && looksFailed(output)
-    const failed = r.isError === true || isMasked
-    const kind: ErrorKind = isCheck ? 'check' : e.tool === 'Bash' && isProbe(command) ? 'probe' : 'error'
+    const isMasked = isCheck && !notRun && r.isError !== true && MASKED_RE.test(command) && looksFailed(output)
+    const failed = (r.isError === true && !refused) || isMasked
+    // A failed check is never a probe. Else a probe is what the engine itself held read-only (`isReadOnly`, set
+    // by the check its permissions use; an MCP server's own word is not taken) or what isLook knows to only read.
+    const heldReadOnly = r.isReadOnly === true && !toolName.startsWith('mcp__')
+    const kind: ErrorKind = isCheck ? 'check' : heldReadOnly || isLook(command) ? 'probe' : 'error'
     const ms = (await $.clock.now()) - startedAt
-    const errText = failed ? clip(isMasked ? output.slice(-400) : output !== '' ? output : 'failed', 140) : denied ? clip(r.deny ?? 'denied', 140) : null
+    const errText = failed
+      ? clip(isMasked ? output.slice(-400) : output !== '' ? output : 'failed', 140)
+      : notRun
+        ? clip(r.deny ?? (output !== '' ? output : 'denied'), 140)
+        : null
     await patchTask($, taskId, t => ({
       ...t,
       steps: t.steps.map(s =>
-        s.id === step.id ? { ...s, status: failed ? 'error' : denied ? 'denied' : 'ok', ms, error: errText } : s,
+        s.id === step.id ? { ...s, status: failed ? 'error' : notRun ? 'denied' : 'ok', ms, error: errText } : s,
       ),
       errors: failed ? [...t.errors, `${e.tool}${summary !== '' ? ` · ${clip(summary, 40)}` : ''}: ${errText ?? ''}`].slice(-20) : t.errors,
-      checksPassed: t.checksPassed + (isCheck && !failed && !denied ? 1 : 0),
+      checksPassed: t.checksPassed + (ran !== null && !failed && !notRun ? 1 : 0),
       checksFailed: t.checksFailed + (isCheck && failed ? 1 : 0),
     }))
-    const key = errorKey(e.tool, command, paths, summary)
+    const key = errorKey(e.tool, command, paths, summary, ran)
     if (failed) {
       const item: ErrorItem = {
         id: step.id,
@@ -671,8 +1021,9 @@ export const register: Register = on => {
         const old = cur.find(x => isLive(x) && x.key === key)
         return [...cur.filter(x => x !== old), { ...item, fixAttempts: old?.fixAttempts ?? 0 }].slice(-MAX_ERRORS)
       }).catch(() => undefined)
-    } else if (!denied) {
-      // The same command, check or file passing later is the fix.
+    } else if (!notRun) {
+      // The same command, check or file passing later is the fix. The key of a check is the check the command
+      // runs (errorKey): a command that only names one has its own key, and so closes no failed check.
       await update($, errors, cur =>
         cur.some(x => isLive(x) && x.key === key)
           ? cur.map(x => (isLive(x) && x.key === key ? { ...x, status: 'resolved' as const, resolvedBy: 'rerun' as const } : x))
@@ -684,7 +1035,7 @@ export const register: Register = on => {
       turnTools: s.turnTools + 1,
       turnErrors: s.turnErrors + (failed ? 1 : 0),
       toolErrors: s.toolErrors + (failed ? 1 : 0),
-      testsPassed: s.testsPassed + (isCheck && !failed && !denied ? 1 : 0),
+      testsPassed: s.testsPassed + (ran !== null && !failed && !notRun ? 1 : 0),
       testsFailed: s.testsFailed + (isCheck && failed ? 1 : 0),
       lastError: failed ? `${e.tool}${isCheck ? ' (test)' : ''}` : s.lastError,
     })).catch(() => undefined)
@@ -692,6 +1043,10 @@ export const register: Register = on => {
       $.ui.toast(`✗ Check failed: ${clip(command, 50)}`)
     }
     return r
+  }).catch(($, e, next) => {
+    // Here next(e) is replay-safe: a tool that already ran is not run again, its result is handed back.
+    void noteOwnFailure($, 'tool.call', next.error)
+    return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
@@ -744,7 +1099,11 @@ export const register: Register = on => {
       // Auto-resolve: what is still open when the task ends goes back to Claude.
       const mode = await read($, autoFix).catch(() => 'off' as AutoFix)
       const runs = await read($, autoRuns).catch(() => MAX_AUTO_RUNS)
-      if (mode !== 'off' && !e.isAborted && e.reason !== 'refusal') {
+      // Nobody at a screen (no surface) or the switch off: nothing is sent and nothing is marked as sent.
+      // The errors stay open on the board, and resolve_error still closes them.
+      const why = await whyNoPrompt($)
+      if ((why === 'env') !== (await read($, isMuted).catch(() => false))) await update($, isMuted, () => why === 'env').catch(() => undefined)
+      if (mode !== 'off' && why === null && !e.isAborted && e.reason !== 'refusal') {
         // First close the loop on what was already sent: still failing after its last send, it waits for you.
         const stuck = await settleSent($).catch(() => 0)
         if (stuck > 0) $.ui.toast(`Auto-fix: ${stuck} error${stuck === 1 ? '' : 's'} still failing after the fix, left for you (see /board)`)
@@ -785,6 +1144,7 @@ export const register: Register = on => {
     const fixedErrs = errList.filter(x => x.status === 'resolved').length
     const newestErr = (openErrs.length > 0 ? openErrs : stuckErrs).slice(-1)[0]
     const mode = await read($, autoFix)
+    const muted = await read($, isMuted)
     const points = await read($, checkpoints)
     const nowPoint = points.find(c => c.status === 'running')
 
@@ -864,7 +1224,7 @@ export const register: Register = on => {
               </Text>
             </Button>
             <Button key="fix-all" label="Fix" plain onPress={() => void sendFix($, null, 'Pressed Fix on the work-tracker band')} />
-            <Text size="caption" dimColor>{mode === 'off' ? 'auto off' : mode === 'all' ? 'auto' : 'auto: checks'}</Text>
+            <Text size="caption" dimColor>{muted ? 'auto off (env)' : mode === 'off' ? 'auto off' : mode === 'all' ? 'auto' : 'auto: checks'}</Text>
           </Box>
         )
       ),
@@ -969,6 +1329,7 @@ export const register: Register = on => {
     const errList = await read($, errors)
     const openId = await read($, openError)
     const mode = await read($, autoFix)
+    const muted = await read($, isMuted)
     const points = await read($, checkpoints)
     const pointsDone = points.filter(c => c.status === 'done').length
     const pointNow = points.find(c => c.status === 'running')
@@ -1017,6 +1378,7 @@ export const register: Register = on => {
           ) : null}
           <Button key="err-auto" label={AUTO_LABEL[mode]} plain dimColor onPress={() => update($, autoFix, m => AUTO_NEXT[m])} />
         </Box>
+        {muted ? <Text size="caption" dimColor>WORK_TRACKER_PROMPTS is off: nothing is sent by itself. Fix still sends.</Text> : null}
         {[...openErrs, ...closedErrs].map(x => {
           const isOpen = isLive(x)
           const isStuck = x.status === 'stuck'

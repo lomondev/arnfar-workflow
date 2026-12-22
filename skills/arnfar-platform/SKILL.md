@@ -1,6 +1,6 @@
 ---
 name: arnfar-platform
-description: How this plugin runs inside the Arnfar ERP platform workspace or one of its repos. The platform's own SDLC (lanes A/B/C, independent Opus review, candidate ids, dev-first branches, no worktrees, ask before commit or shared-database writes) wins over this plugin's flow; this skill maps plan-*, review-standards and the sub-agents onto it, says where handoff files go, which repo facts replace AGENTS.md, and which stack skills apply. Read it first in any session whose folder (or a parent) has docs/platform/sdlc.md, or whose repo AGENTS.md has an "Agent workflow (SDLC)" section, before planning, delegating or reviewing.
+description: Arnfar ERP platform mode, where the platform's SDLC (lanes A/B/C) wins over this plugin's flow. Read first, before planning, delegating or reviewing, in any session whose folder (or a parent) has docs/platform/sdlc.md, or whose repo AGENTS.md has an "Agent workflow (SDLC)" section.
 ---
 
 # Arnfar platform mode
@@ -46,14 +46,14 @@ Pick the lane first (`sdlc.md` §0), then use only the plugin steps that lane al
 | Lane | Plugin steps | Not used |
 |---|---|---|
 | **A. Read-only** | none; answer with `file:line` | plan commands, handoff files, review gates |
-| **B. Bounded change** (one repo, outcome stated, nothing consumed elsewhere, no domain trigger) | the light form of `/plan-be` or `/plan-fe` as the acceptance checklist: one task block in chat with 3 to 7 observable items and the exact checks; one writer (the session for a few edits, else one sub-agent); `/review-standards code` as the independent Opus review | plan files, `plan-contract`, `plan-design`, `handoff` review |
-| **C. High-risk or cross-repo** (domain trigger in `sdlc.md` §7, contract change, several repos, irreversible migration, open design) | `/plan-contract` (with designer when there is UI), then `/plan-be` (its `database` and backend tasks) and `/plan-fe` per repo as the explicit spec; the owner approves before any code; coding tasks launched by the parallel dispatch within §4's limits, provider repo first; `/review-standards code` per repo | merging repos into one plan |
+| **B. Bounded change** (one repo, outcome stated, nothing consumed elsewhere, no domain trigger) | the light form of `/plan-be` or `/plan-fe` (`/plan-mobile` or `/plan-desktop` in an Expo or desktop repo) as the acceptance checklist: one task block in chat with 3 to 7 observable items and the exact checks; one writer (the session for a few edits, else one sub-agent); `/review-standards code` as the independent Opus review | plan files, `plan-contract`, `plan-design`, `handoff` review |
+| **C. High-risk or cross-repo** (domain trigger in `sdlc.md` §7, contract change, several repos, irreversible migration, open design) | `/plan-contract` (with designer when there is UI), then `/plan-be` (its `database` and backend tasks) and `/plan-fe` (`/plan-mobile` or `/plan-desktop` in an Expo or desktop repo) per repo as the explicit spec; the owner approves before any code; coding tasks launched by the parallel dispatch within §4's limits, provider repo first; `/review-standards code` per repo | merging repos into one plan |
 
 A lane B task that turns out to touch a contract or a §7 trigger stops that stage and moves to lane C; keep the evidence that still applies.
 
 ## 4. Where files go
 
-- **Handoff folder.** Everywhere this plugin says `docs/handoffs/<feature>/`, use `<workspace>/plans/<YYYY-MM-DD>-<feature>/` (same file names: `00-brief.md`, `01-design.md`, `02-contract.md`, `plan-*.md`, `03-db-done.md`, `03-be-done.md`, `04-fe-done.md`). Only `.md` is tracked there. Never write plans, handoffs or reviews into a repo.
+- **Handoff folder.** Everywhere this plugin says `docs/handoffs/<feature>/`, use `<workspace>/plans/<YYYY-MM-DD>-<feature>/` (same file names: `00-brief.md`, `01-design.md`, `02-contract.md`, `plan-*.md`, `03-db-done.md`, `03-be-done.md`, `04-fe-done.md`, `04-mobile-done*.md`, `04-desktop-done*.md`). Only `.md` is tracked there. Never write plans, handoffs or reviews into a repo.
 - **Checkout.** Work in the repo's own folder. `git -C <repo> status -sb` first, as its own step; if clean, `git switch -c <type>/<topic> origin/<base>`. If busy (someone's branch or changes), stop and ask. No worktree folders, no `isolation: "worktree"`.
 - **Writers per checkout.** The parallel dispatch of `agent-workflow/references/parallel.md` runs in lane C only; lane B has one writer, who also writes a reversible migration the change needs (`database: in this task`). The cap is the number of concurrent workers `sdlc.md` §3.2 gives (2 today), never the plugin default. Before the first coding task, run `rg -n -F 'Writers split by folder: allowed' <workspace>/docs/platform/sdlc.md`:
   - **A hit** (the owner's exact marker line): one checkout may have one writer in `backend/` (the `database` task, then the backend slices) and one in `frontend/` at the same time, the frontend building against the approved `02-contract.md`. Nothing writes outside those two folders while both run.
@@ -65,7 +65,7 @@ A lane B task that turns out to touch a contract or a §7 trigger stops that sta
 ## 5. Models
 
 `sdlc.md` §2 replaces `models:` and wins over `agent-workflow/references/models.md`, whose table agrees with it and fills in the detail (which task counts as risky, the `model:` line of each task, one step up after a failed attempt):
-- Writer (`database`, `backend`, `frontend`, `mobile` agents): `sonnet` for routine work; `opus` with effort `high` for ledger, money, authorization, tenant isolation, irreversible migrations, a hard root cause or a failed Sonnet attempt. A `database` task with a migration on a table that already holds data is `opus`.
+- Writer (`database`, `backend`, `frontend`, `mobile`, `desktop` agents): `sonnet` for routine work; `opus` with effort `high` for ledger, money, authorization, tenant isolation, irreversible migrations, a hard root cause or a failed Sonnet attempt. A `database` task with a migration on a table that already holds data is `opus`.
 - Plan and spec (`plan-*`, `designer`, `contract`): `opus`; `fable` for an open architecture or shared-contract design.
 - Review: `opus`, always (§6).
 - Lookups: the session itself, or `Explore` with `haiku` / `sonnet` and effort `low`.
@@ -77,7 +77,7 @@ Pass `model` and `effort` on every Agent call, as `sdlc.md` §2 gives them: spec
 `/review-standards code` in Arnfar mode is the sign-off review of `sdlc.md` §3 (a `review: yes` gate taken while another agent writes in the same checkout is only a task review: §4):
 - The reviewer is a fresh sub-agent on `model: "opus"`, effort `high`. It gets the repo, the base and the candidate id, the checklist or spec path, and the exact diff. It never gets the writer's summary or `Standards check`.
 - **Candidate id** = `git rev-parse --short=12 HEAD` + tracked-diff hash + untracked-files hash (the three commands in `sdlc.md` §3), joined with `+`. The review and the final checks name the same id.
-- Verdict line: `APPROVE`, `CHANGES-REQUIRED` or `BLOCKED`, with `file:line` findings. A bug fix needs `APPROVE` after the reviewer re-runs the reproduction.
+- Verdict line: `APPROVE`, `CHANGES-REQUIRED` or `BLOCKED`, with `file:line` findings. It is the last line of the report. When the cap of `review-standards` speed rule 3 leaves findings out, its `Left out: <n> major, <n> minor` line closes the findings and sits directly above the verdict line, never below it. A bug fix needs `APPROVE` after the reviewer re-runs the reproduction.
 - After any edit: new candidate id, re-run the affected checks, and a delta review by the reviewer (earlier findings plus the diff since). The plugin's "re-check the spots yourself" rule does not apply.
 - Two failed review rounds go back to the owner.
 
@@ -90,6 +90,7 @@ The platform stack is Bun with Elysia, Drizzle and PostgreSQL (postgres.js) on t
 | Backend | `backend-standard` (hub), `database-design`, `database-security`, `backend-crud`, `backend-postgres`, `backend-request-response`, `backend-error-validation`, `backend-auth`, `backend-events`, `structured-logging` |
 | Web frontend | `frontend-standard` (hub), `nextjs-standard`, `tanstack-query`, `frontend-i18n`, `frontend-ui` (template-based repos), `zod-schema` and `zustand-store` (only where the repo already has them), `frontend-design`, `ui-design`, `ux-heuristics`, `ui-audit`, `motion-audit` |
 | Mobile (Expo) | `expo-app` (hub), `tanstack-query`, `frontend-i18n`, plus the repo's own `.claude/skills` (`mobile-ux`, `money-input`) |
+| Desktop (Tauri 2) | `desktop-app` (hub), `tanstack-query`, `frontend-i18n`; for a screen built with the web kit also the Web frontend row |
 | Any | `github-flow`, `ponytail`, `ponytail-review`, `structured-logging` |
 
 The backend, web and Expo skills are written for this stack and name the repos they were read from; the repo's own `backend/CLAUDE.md` and an existing module of the same kind still win where they differ. Rust services (the Notification hub, ArnPay) have no plugin skill: follow their own `CLAUDE.md`.

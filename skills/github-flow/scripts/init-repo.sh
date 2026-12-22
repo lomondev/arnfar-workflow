@@ -45,7 +45,7 @@ dim()  { printf '  \033[90m%s\033[0m\n' "$*"; }
 dimcmd() { printf '  \033[90m$ %s\033[0m\n' "$*"; }
 
 run() {
-  if [[ $DRY -eq 1 ]]; then printf '  \033[90m$ %s\033[0m\n' "$*"; else eval "$@"; fi
+  if [[ $DRY -eq 1 ]]; then printf '  \033[90m$ %s\033[0m\n' "$*"; else eval "$*"; fi
 }
 
 confirm() {

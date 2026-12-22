@@ -35,7 +35,7 @@ test('the board lists a task, its steps, tokens and an error', async ($, on) => 
     isAborted: false,
     reason: 'answer',
     turnId: 't1',
-    usage: { input_tokens: 1200, output_tokens: 300, cache_read_input_tokens: 5000, cache_creation_input_tokens: 0, model: 'claude-opus-5-5' },
+    usage: { input_tokens: 1200, output_tokens: 300, cache_read_input_tokens: 5000, cache_creation_input_tokens: 0, model: 'opus' },
   })
 
   for (const surface of ['desktop', 'terminal'] as const) {
@@ -52,6 +52,8 @@ test('the board lists a task, its steps, tokens and an error', async ($, on) => 
 test('an error shows its cause on a click, is sent to Claude, and resolves on a passing re-run', async ($, on) => {
   let now = 1_000
   const prompts: string[] = []
+  // A person is at a screen: without a surface the tracker sends nothing by itself (quiet.test.tsx).
+  on('session.surfaces', () => ({ value: ['terminal'] }))
   on('clock.now', () => ({ value: (now += 500) }))
   on('session.cwd', () => ({ value: '/repo' }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000, percent: 10 }, rateLimits: [], cost: { usd: 0 } } }))
@@ -105,6 +107,8 @@ const USAGE = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, c
 test('a failed read-only probe is closed by itself and never sent', async ($, on) => {
   let now = 1_000
   const prompts: string[] = []
+  // A person is at a screen: without a surface the tracker sends nothing by itself (quiet.test.tsx).
+  on('session.surfaces', () => ({ value: ['terminal'] }))
   on('clock.now', () => ({ value: (now += 500) }))
   on('session.cwd', () => ({ value: '/repo' }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000, percent: 10 }, rateLimits: [], cost: { usd: 0 } } }))
@@ -137,6 +141,8 @@ test('a failed read-only probe is closed by itself and never sent', async ($, on
 test('an error is sent once, Claude closes it with the tool, and it is never sent again', async ($, on) => {
   let now = 1_000
   const prompts: string[] = []
+  // A person is at a screen: without a surface the tracker sends nothing by itself (quiet.test.tsx).
+  on('session.surfaces', () => ({ value: ['terminal'] }))
   on('clock.now', () => ({ value: (now += 500) }))
   on('session.cwd', () => ({ value: '/repo' }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000, percent: 10 }, rateLimits: [], cost: { usd: 0 } } }))
@@ -184,6 +190,8 @@ test('an error is sent once, Claude closes it with the tool, and it is never sen
 test('a check that fails behind a pipe is detected, and fixed is refused until it passes', async ($, on) => {
   let now = 1_000
   const prompts: string[] = []
+  // A person is at a screen: without a surface the tracker sends nothing by itself (quiet.test.tsx).
+  on('session.surfaces', () => ({ value: ['terminal'] }))
   on('clock.now', () => ({ value: (now += 500) }))
   on('session.cwd', () => ({ value: '/repo' }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000, percent: 10 }, rateLimits: [], cost: { usd: 0 } } }))
@@ -222,6 +230,8 @@ test('a check that fails behind a pipe is detected, and fixed is refused until i
 test('an error the store already counted as sent is not sent again after the state is lost', async ($, on) => {
   let now = 1_000
   const prompts: string[] = []
+  // A person is at a screen: without a surface the tracker sends nothing by itself (quiet.test.tsx).
+  on('session.surfaces', () => ({ value: ['terminal'] }))
   const store = new Map<string, unknown>([['sent', { toolu_lost_1: 1 }]])
   on('store.get', (_, e) => ({ value: store.get(e.key) }))
   on('store.set', (_, e) => {

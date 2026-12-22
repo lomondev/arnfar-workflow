@@ -1,7 +1,7 @@
 ---
 name: backend-crud
 description: >-
-  Full CRUD endpoints (create, get by id, list with filters and pagination, update, delete or void) end to end across route → controller → use case → entity → Drizzle repository in an Arnfar Bun + Elysia backend: the per-operation steps, status codes, tenant scoping on every query, duplicate and existence checks, optimistic locking with row_version, void versus hard delete, lists without N+1, and the tests each operation needs. Use it whenever you add, extend or review an endpoint that reads or writes a resource, even if the user only says "add a POST endpoint", "build the list with filters", "implement update", "make a delete" or "CRUD for <thing>".
+  Full CRUD endpoints through every layer of an Arnfar Bun + Elysia + Drizzle backend. Use when adding, extending or reviewing an endpoint that reads, writes, deletes or voids a resource, as in "add a POST endpoint", "build the list with filters", "implement update", "make a delete" or "CRUD for X".
 ---
 
 # CRUD (Elysia + Drizzle)
@@ -65,7 +65,7 @@ export class CreateAccountUseCase {
 1. Load inside a transaction with `findForUpdate(tenant, id)` when the update depends on the current state; else `findById`.
 2. Null → 404. A state that forbids the edit (posted, voided, a closed period) → `ConflictError` or a `RuleError` with a code the screen translates.
 3. `entity.update(changes)` returns a new entity (entities are immutable).
-4. Save with the version the client read: `UPDATE ... SET ..., row_version = row_version + 1 WHERE id = $1 AND <tenant> AND row_version = $2`; 0 rows → `ConflictError("The record was changed by someone else")`.
+4. Save with the version the client read: `UPDATE ... SET ..., row_version = row_version + 1 WHERE id = <id> AND <tenant> AND row_version = <rowVersion>` (`<id>` and `<rowVersion>` are bound parameters, never text joined into the statement); 0 rows → `ConflictError("The record was changed by someone else")`.
 5. PATCH changes only the fields present; `null` clears a field only where the contract allows it.
 
 ## 6. Delete or void
@@ -122,9 +122,15 @@ Branching, money and state rules always get a test; a `tests: none` line is not 
 
 ## 9. Checklist
 
-- [ ] Every query filtered by tenant; other tenant's row is 404
-- [ ] Unique index behind every duplicate check, mapped by constraint name
-- [ ] Update guarded by `row_version` (or a row lock) where two people edit
-- [ ] Records others can reference are voided, never deleted
-- [ ] Lists: stable order, bounded `limit`, `total` with the same filters, no N+1
-- [ ] Status codes and error codes match the contract's Errors line
+- [ ] Every route behind the guards; tenant from `tenantOf(headers)`, actor from `user.userId` (section 1)
+- [ ] Every query filtered by tenant, also get, update and delete by id; other tenant's row is 404 (`NotFoundError`) (sections 3, 6)
+- [ ] Unique index behind every duplicate check, mapped by constraint name (section 2)
+- [ ] The entity's `create()` validates and assigns the id; the use case builds no row; route and controller touch no Drizzle (sections 2, 7)
+- [ ] Update guarded by `row_version` (or a row lock) where two people edit: bound parameters, 0 rows is a `ConflictError`; `findForUpdate` in a transaction when the write depends on the current state (section 5)
+- [ ] A state that forbids the edit (posted, voided, closed period) is a `ConflictError` or `RuleError`; PATCH changes only the fields present (section 5)
+- [ ] Records others can reference are voided through an action endpoint, never deleted; a hard delete is for a draft or a setting only: 0 rows is 404, `23503` is 409 `FK_VIOLATION` (section 6)
+- [ ] Lists: filters as a typed `t` query, stable order with `id` last, sort from an allowlist, text filters through the escaped `ILIKE` helper, `limit` at most 200 and no "all rows", `total` with the same filters, no N+1; lists of active records filter the status (sections 4, 6)
+- [ ] A nested relation comes in the same query or one batched query, never a query per row (sections 3, 4)
+- [ ] Status codes and error codes match the contract's Errors line and the table of section 1 (201 for create, 204 for delete)
+- [ ] The created event is published after the save returns; quota usage is reported for a counted resource (section 2)
+- [ ] Tests per operation as the table of section 8; branching, money and state rules always have one

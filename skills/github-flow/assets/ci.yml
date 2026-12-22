@@ -1,0 +1,52 @@
+# .github/workflows/ci.yml
+#
+# On every pull request: run each role's own check, the `verify:` command of
+# the workspace AGENTS.md, so a change made outside an agent session is
+# checked by the same command the agents run.
+#
+# This file is a template, not a workflow that runs as it is. `/github-flow
+# init` writes one copy of the `<role>` job per role of `repos:` whose `path:`
+# is inside this repository, and fills:
+#   <role>     the role name; it is the job id, so letters, digits, - and _ only
+#   <path>     the role's `path:` relative to this repository's root (`.` for
+#              a role that is the repository itself)
+#   <install>  the command that installs the role's dependencies from its
+#              lockfile, without changing the lockfile
+#   <verify>   the role's `verify:` command, word for word
+# No placeholder is left in the written file. A role with no `verify:` gets no
+# job.
+#
+# Actions are pinned as release.yml pins them (by major tag). The security
+# review reports a tag pin (`workflow-unpinned-action`): pin by commit SHA in
+# both files or in neither, or record the tag pin as an accepted risk in the
+# role's `conventions:`.
+
+name: ci
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true   # a new push replaces the run of the older one
+
+jobs:
+  <role>:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # When the role's runtime is not on the runner, put its setup action
+      # before this step; read the action's current version on its own page.
+      - name: Install <role>
+        run: |
+          cd <path>
+          <install>
+
+      - name: Verify <role>
+        run: |
+          cd <path>
+          <verify>

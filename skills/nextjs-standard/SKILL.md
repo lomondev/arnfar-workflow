@@ -1,7 +1,7 @@
 ---
 name: nextjs-standard
 description: >-
-  Next.js App Router rules for Arnfar web frontends (Next 16 template-based, Next 15 in older modules): routes under app/[locale] with the (auth), (private), (public) and (fullscreen) groups, thin route files that render a feature page, client components for anything interactive, loading.tsx and error.tsx, the provider stack (NextIntlClientProvider, Providers, AuthProvider), proxy.ts middleware, next.config (standalone output, next-intl plugin, rewrites, redirects), Vault through instrumentation.ts and vault-loader, NEXT_PUBLIC_* baked at build time, no server actions and no secrets in client code, and rendering large lists. Use it whenever you add or move a route, layout, loading or error file, touch next.config, middleware, env or Vault loading, or decide server versus client component, even when the user only says "add a page" or "this route 404s".
+  Next.js App Router rules for Arnfar web frontends (Next 16, Next 15 in older modules). Use when adding or moving a route, layout, loading or error file, touching next.config, proxy.ts or middleware, env or Vault loading, choosing server or client component, or on "add a page" or "this route 404s".
 ---
 
 # Next.js (App Router) on Arnfar
@@ -38,7 +38,7 @@ Arnfar screens talk to their backend from the browser with the user's cookies (`
 
 - `NEXT_PUBLIC_*` are **baked at build time** (`NEXT_PUBLIC_SERVICE_ID`, `NEXT_PUBLIC_SERVICE_API_URL`, `NEXT_PUBLIC_MENU_SERVICE_CODE`, ...): read them only through `core/config.ts`, never put a secret in one, and know that changing one needs a rebuild.
 - Server-only values come from Vault at start: `instrumentation.ts` `register()` (Node runtime) calls `lib/vault-loader.ts` into `process.env`; `next.config.ts` reads `BACKEND_URL` the same way. Never read Vault in client code, never log a value, never print `.env*`.
-- `next.config.ts`: `output: "standalone"`, wrapped with `createNextIntlPlugin("./src/i18n/request.ts")`, `optimizePackageImports` for the icon packages. Keep that shape; add a redirect or an import optimization, nothing that changes how the app is served, without the owner.
+- `next.config.ts`: `output: "standalone"`, wrapped with `createNextIntlPlugin("./src/i18n/request.ts")`, `optimizePackageImports` for the icon packages. Keep that shape; add a redirect or an import optimization, nothing that changes how the app is served, without the owner. A role with `desktop: bundled` in Resolved stack builds a second variant as `desktop-app` section `3. Embed mode` says; in that variant its rules replace `output: "standalone"`, `proxy.ts` and the cookie session. The web build keeps them.
 - Ports are fixed per app in `package.json` and the platform's `.claude/launch.json`; never change them in a feature.
 
 ## 4. Middleware
@@ -53,8 +53,12 @@ Arnfar screens talk to their backend from the browser with the user's cookies (`
 
 ## 6. Checklist
 
-- [ ] Route under the right group; route file only renders the feature page
-- [ ] Locale-aware `Link`/`useRouter` from `@/i18n/navigation`
-- [ ] `loading.tsx` matches the page width; errors fall to an `error.tsx`
-- [ ] `"use client"` only where hooks are used; no server actions; no server-side fetch of user data
-- [ ] No secret in `NEXT_PUBLIC_*`; Vault only on the server
+- [ ] Route under the right group; route file only renders the feature page; `params` and `searchParams` are awaited (`use()` in a client component) (section 1)
+- [ ] Locale-aware `Link`/`useRouter`/`redirect` from `@/i18n/navigation`, never from `next/link` or `next/navigation` (section 1)
+- [ ] `loading.tsx` matches the page width; errors fall to an `error.tsx` (section 1)
+- [ ] A new private page has its menu entry and permission; a moved URL has a `redirects()` entry in `next.config.ts`, not a client redirect (section 1)
+- [ ] `"use client"` only where hooks are used, never on a whole layout; no server actions; no server-side fetch of user data (section 2)
+- [ ] No secret in `NEXT_PUBLIC_*`, and they are read only through `core/config.ts`; Vault only on the server; no value logged, no `.env*` printed (section 3)
+- [ ] `next.config.ts` keeps `output: "standalone"` and the next-intl plugin; no port changed (section 3)
+- [ ] No auth, tenant or permission logic in `proxy.ts` or `middleware.ts` (section 4)
+- [ ] A heavy client library loads with `next/dynamic` (`ssr: false`) inside its feature, never at a layout; large lists page on the server (section 5)

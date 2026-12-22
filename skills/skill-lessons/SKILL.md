@@ -1,6 +1,7 @@
 ---
 name: skill-lessons
-description: Turn problems met during a task into rules so they do not come back. While a task runs, each error is noted with its cause and fix; when the task is done, the orchestrator writes one lesson per real problem to the project's lessons.md (read by every later plan) and queues the general ones as proposed edits to this plugin's skills. Use when a task or review round ends with problems fixed, when the user says "note this", "learn from this", "update the skill", "skill lessons", or, in the plugin repo, to apply queued lessons to the skills.
+description: Turns problems met during a task into rules (lessons.md) that every later plan reads. Use when a task or review round ends with problems fixed, when the user says "note this", "learn from this", "update the skill" or "skill lessons", or, in the plugin repo, to apply queued lessons to the skills.
+argument-hint: "[apply [handoff-root]]"
 ---
 
 # Skill lessons

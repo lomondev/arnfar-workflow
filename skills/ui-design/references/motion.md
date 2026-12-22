@@ -1,6 +1,6 @@
 # Motion (library-agnostic)
 
-Read when a screen has motion, when you write a `Motion:` line, or when the brief sets a motion level. The values are starting defaults, not measured ones. A design system's own motion rules win (section 0 of `SKILL.md`). How to build each item belongs to the theme skill of the stack (`references/motion.md` there).
+Read when a screen has motion, when you write a `Motion:` line, or when the brief sets a motion level. The values are starting defaults, not measured ones. A design system's own motion rules win (section 0 of `SKILL.md`). A builder builds each item as its agent prompt says.
 
 ## 0. How to judge a motion
 Severity words are the ones of `ux-heuristics` section D (Nielsen 0-4): Blocker 4, Major 3, Minor 2, Nit 1. Same issue, same severity. Reviewers report Blockers and Majors only.

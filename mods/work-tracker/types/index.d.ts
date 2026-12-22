@@ -129,7 +129,6 @@ declare module 'claude-code' {
     'work-tracker': {
       stats: Stats
       isHidden: boolean
-      isCompact?: boolean
       tasks: Shaped<Task[]>
       currentTask: string | null
       selected: string | null
@@ -139,6 +138,8 @@ declare module 'claude-code' {
       openError: string | null
       autoFix: AutoFix
       autoRuns: number
+      /** True while the switch WORK_TRACKER_PROMPTS is off: said on the band and the board. */
+      isMuted: boolean
       checkpoints: Shaped<Checkpoint[]>
     }
   }

@@ -1,6 +1,6 @@
 # Grill: business rules before the plan
 
-Read this only when step 3c of `plan-contract`, step 5a of `plan-be`, step 8a of `plan-fe` or step 4b of `plan-mobile` says the feature fires the Grill. The method is adapted from the `grilling` skill in mattpocock/skills (MIT).
+Read this only when step 3c of `plan-contract`, step 5a of `plan-be`, step 8a of `plan-fe`, step 4b of `plan-mobile` or step 4b of `plan-desktop` says the feature fires the Grill. The method is adapted from the `grilling` skill in mattpocock/skills (MIT).
 
 ## When it fires
 
@@ -42,7 +42,7 @@ Never ask about visual design, colors or wording, or anything the code answers.
 ## Write it down
 
 In `00-brief.md`, in short English lines (the agents read this file):
-- each rule as `Rule: <the rule, its condition, who, what happens on violation>` under `Constraints`
+- each rule as `Rule: R<n> <the rule, its condition, who, what happens on violation>` under `Constraints`, with the next free id (`R1`, `R2`, ...; an id is never reused or renumbered)
 - scope changes under `Scope`
 - skipped or unclear items under `Open questions`, marked `(skipped)`
 - last line of `Constraints`: `Grill: fired; rounds: R; questions: N; new rules: M` (M counts rules the user's request did not already state; a light Grill writes `Grill: fired (light); ...` and its `(default from <skill>)` rules do not count in N)
