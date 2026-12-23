@@ -68,6 +68,63 @@ if [ -f SECURITY.md ]; then
   for f in hooks/*.json; do grep -q "$f" SECURITY.md || bad "SECURITY.md does not name $f"; done
   # the two tools that write outside a scratch folder when a skill calls them (a worktree and a commit; lessons.md)
   for f in tools/task-worktree.sh tools/lessons.sh; do grep -q "\`$f\`" SECURITY.md || bad "SECURITY.md does not say what $f writes"; done
+  # the work board (0.17.0): its two tools write below the git folder of the repo and beside the repo, its two
+  # hooks put a notice and the notes of other sessions into a session. The policy names all four, the folder they
+  # write, the one way a target branch moves, and what a note can never do.
+  for hyg_f in tools/work-board.sh tools/work-tree.sh hooks/work-board-start.sh hooks/work-board-stop.sh; do
+    grep -q "\`$hyg_f\`" SECURITY.md || bad "SECURITY.md does not say what $hyg_f reads and writes (work board)"
+  done
+  while IFS= read -r hyg_s; do
+    [ -n "$hyg_s" ] || continue
+    grep -qF -- "$hyg_s" SECURITY.md || bad "SECURITY.md (work board) no longer says: $hyg_s"
+  done <<'HYG'
+`arnfar-work/` in the git folder of the repository
+`<repo>-worktrees/work-<id>`
+by fast-forward only
+It never pushes, never forces, never deletes unmerged work
+can never approve a commit, a push, a merge into a refused branch or a permission prompt
+anyone who can write into the git folder of the repository
+so every file there that git does not ignore is committed
+files that git ignores included
+only moves note files it has handed over
+Every line of note text goes out with `> ` before it
+The tool does not read `AGENTS.md`
+`WORK_BOARD_HOOKS=off` turns the two hooks off
+hands over nothing on a stop whose hook input says `stop_hook_active: true`
+a commit or a change that arrives after the merge stays
+HYG
+  # the numbers of the policy are the numbers of the scripts: the character limit of each work board hook and its
+  # time limit in hooks/hooks.json
+  for hyg_f in start stop; do
+    hyg_s="$(sed -n 's/^limit=\([0-9][0-9]*\)$/\1/p' "hooks/work-board-$hyg_f.sh" 2>/dev/null | head -1)"
+    case "$hyg_s" in ''|?|??|???) bad "hygiene check: cannot read limit= from hooks/work-board-$hyg_f.sh"; continue ;; esac
+    hyg_w="${hyg_s%???},${hyg_s#"${hyg_s%???}"}"
+    grep -qF -- "at most $hyg_w characters" SECURITY.md || bad "SECURITY.md does not give the limit of hooks/work-board-$hyg_f.sh as it is in the script (at most $hyg_w characters)"
+    hyg_s="$(awk -v h="work-board-$hyg_f.sh" 'index($0, h) { f = 1; next } f && /"timeout"/ { gsub(/[^0-9]/, ""); print; exit }' hooks/hooks.json 2>/dev/null)"
+    [ -n "$hyg_s" ] || { bad "hygiene check: cannot read the timeout of work-board-$hyg_f.sh from hooks/hooks.json"; continue; }
+    grep -qF -- "| \`hooks/work-board-$hyg_f.sh\` | $hyg_s seconds |" SECURITY.md || bad "SECURITY.md, the table of hooks, does not give work-board-$hyg_f.sh its time limit of hooks/hooks.json ($hyg_s seconds)"
+  done
+  # the other limit of each hook must not be given to the wrong one
+  grep -qF 'it prints a block of at most 1,500 characters' SECURITY.md || bad "SECURITY.md no longer says that the start hook prints a block of at most 1,500 characters"
+  grep -qF 'the notes as text (at most 6,000 characters)' SECURITY.md || bad "SECURITY.md no longer says that the stop hook gives the notes as text (at most 6,000 characters)"
+  # every target that tools/work-tree.sh integrate refuses is named in the policy, in the item of that tool
+  # (the item of task-worktree.sh names some of the same branches, so the whole file is not the place to look)
+  if [ -f tools/work-tree.sh ]; then
+    hyg_s="$(sed -n 's/^ *\(main|[a-z|/*]*\))$/\1/p' tools/work-tree.sh | head -1)"
+    [ -n "$hyg_s" ] || bad "hygiene check: cannot read the refused targets of tools/work-tree.sh (wanted one case line that starts with main|)"
+    hyg_w="$(grep -F -- '- `tools/work-tree.sh` ' SECURITY.md)"
+    while IFS= read -r hyg_f; do
+      [ -n "$hyg_f" ] || continue
+      printf '%s\n' "$hyg_w" | grep -qF -- "\`$hyg_f\`" || bad "SECURITY.md, the item of tools/work-tree.sh, does not name the target \`$hyg_f\`, which integrate refuses"
+    done <<HYG
+$(printf '%s\n' "$hyg_s" | tr '|' '\n')
+HYG
+    # and the other way: a target the item says integrate refuses is in the case line of the tool
+    for hyg_f in $(printf '%s\n' "$hyg_w" | grep -o 'refuses the targets [^.]*' | head -1 | grep -o '`[^`]*`' | tr -d '`'); do
+      case "|$hyg_s|" in *"|$hyg_f|"*) ;; *) bad "SECURITY.md, the item of tools/work-tree.sh, says integrate refuses \`$hyg_f\`, which the case line of the tool does not name" ;; esac
+    done
+  fi
+  unset hyg_f hyg_s hyg_w
 fi
 if grep -nE 'curl|wget|fetch\(|https?://|/dev/tcp|node:(http|https|http2|net|tls|dgram|dns|child_process)' hooks/*.sh hooks/*.mjs >/dev/null 2>&1; then
   bad "a hook script names a network or process API; SECURITY.md says the hooks reach no network host: $(grep -nE 'curl|wget|fetch\(|https?://|/dev/tcp|node:(http|https|http2|net|tls|dgram|dns|child_process)' hooks/*.sh hooks/*.mjs | cut -d: -f1,2 | tr '\n' ' ')"

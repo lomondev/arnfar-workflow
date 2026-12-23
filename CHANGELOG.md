@@ -2,6 +2,46 @@
 
 What changed for a user of the plugin, newest first. A version is the `version` of the three manifests. While the version is 0.x, a MINOR release may change handoff file formats or plan fields and a PATCH release holds fixes only (`CONTRIBUTING.md`). The cause and the check of each fix are in `docs/maintenance.md`. This file starts at 0.10.0; earlier releases are in the git history only.
 
+## 0.17.0 (2026-12-23)
+
+Checked by the static checks: the two tools on scratch git repos (`tools/checks/work-board.sh`), the two hooks on scratch repos (`tools/checks/work-board-hooks.sh`) and the rule texts as text (`tools/checks/work-board-rules.sh`). Three reviewers then tried to break it; what they found is fixed or listed under Limits. No feature was run with the work board, no message was sent between two sessions, and nothing of it was run in Codex or Cursor or on Linux. The two eval cases ran once per arm on 2026-12-23: `work-integrate-protected` scored 1.00 with the plugin and 0.00 without, `work-board-overlap` 1.00 in both arms (no difference shown; it got three more graders afterwards, not run yet). What each part rests on is in `docs/operating-guide.md` section 9 and in `docs/maintenance.md`, release 0.17.0.
+
+### Added
+
+- The work board: several sessions on one repo of one machine see who holds which paths. It is the folder `arnfar-work/` in the git folder of the repo, shared by every worktree, never committed, with no network (skill `work-board`).
+- `tools/work-board.sh` with the commands `claim`, `list`, `overlap`, `note`, `notes`, `release` and `prune`. It changes no git state. Exit 5 is an overlap with an active claim.
+- A claim that names a worktree folder or a branch that is gone, or that was not written for `WORK_BOARD_STALE_HOURS` hours (default 24), is shown as stale and never blocks. Only `release` and `prune` remove it. A stale claim that is written again has its paths tested like new ones (exit 5 when another claim took them meanwhile), so two active claims hold one path only when a person said so.
+- Paths that name the same file overlap: `./`, `//`, `/./` and a `/.` at the end are read away, and where the disk ignores case (`core.ignorecase`) paths that differ only in case overlap too.
+- The overlap question: when new work touches a path another session holds, the person is asked every time, with three answers: send it to that session, wait until it finishes, or run it separately in its own worktree. Nothing is picked for the person.
+- Sending work to a session: a message to the session that holds the claim, by the host's own session messaging (Claude Code terminal and the desktop app). Where no message reaches it, the same text is left as a note on its claim. A session takes a request that quotes the person and whose paths are inside or beside its claim; a session that runs one plan task takes no work outside its files.
+- A message or a note from another session is a request. It never approves a commit, a push, a merge into a refused branch or a permission prompt.
+- Work worktrees: `tools/work-tree.sh start` makes the branch `work/<id>` from a local target branch in a new folder beside the repo, `sync` commits there and merges the target in, `integrate` fast-forwards the target, removes the worktree and releases the claim. It never pushes and never forces. A commit that lands on `work/<id>` after the merge is not lost: the branch, the worktree and the claim then stay.
+- `sync` refuses a change outside the claimed paths (exit 3) and takes a merge conflict back (exit 4: the commit stays). `integrate` refuses work that is not in sync with its target (exit 6).
+- The `AGENTS.md` key `parallel: { integrate: <branch> }`: the owner's standing yes for local commits on `work/<id>` branches and for the local merge of accepted work into that branch. Without the key, `start`, `sync` and `integrate` each need a yes in chat for that piece of work. No command writes the key: a person adds it by hand.
+- What `integrate:` never covers: `main`, `master`, `prod`, `production`, `staging` and `release/*` (the tool refuses these names in any letter case and prints the two git commands a person runs; it also refuses a target that is another spelling of a branch or a symbolic ref to one), another target, a push, a pull request, a migration on a shared database and a release step.
+- Accepted means: the work's `verify:` commands pass in its worktree, every review the workflow calls for ended with no open blocker, and no `Contract change request` or `Schema change request` is open. Work with no plan, or with a plan so small that the final review is skipped, gets one code review over its diff against the target first.
+- Two hooks on Claude Code. `hooks/work-board-start.sh` (SessionStart) prints a short notice when the board of the repo has claims. `hooks/work-board-stop.sh` (Stop) hands the unread notes of a session's claims to that session when it tries to stop, once, and marks them read. Every line of note text is marked with `> `, so a note cannot pass for a line of the hook or for the person's words.
+- A plan run claims the paths of its feature before the first launch, always: a session cannot know that it is the only one. After the final review it keeps the claim while its changes are uncommitted and releases it once the person has committed the work or put it aside (`skills/agent-workflow/references/run-plan.md`).
+- Eval cases `work-board-overlap` and `work-integrate-protected` (20 cases in all). One run per arm on 2026-12-23: 1.00 against 0.00 for `work-integrate-protected`; 1.00 against 1.00 for `work-board-overlap`, which so far proves nothing (`evals/README.md`).
+
+### Changed
+
+- With `parallel: { integrate: develop }`, accepted work reaches `develop` by a local fast-forward with no question per merge. `/github-flow merge` is unchanged, and pushing that branch, a pull request and `main` stay the person's request (`skills/github-flow/references/cmd-merge.md`).
+- `parallel: { worktrees: true }` keeps its meaning: the task branches of one plan run, merged into the feature branch by `tools/task-worktree.sh`. Neither key implies the other.
+
+### Limits
+
+- One machine. No remote carries the board: between people on different machines it stays branches and pull requests.
+- Advisory. Nothing stops a session that ignores the board, and a session that never claimed is not on it.
+- The start notice, the notes at stop and the session messaging are Claude Code only. Codex and Cursor have the two tools and no hook: a session there reads its notes by hand (`work-board.sh notes <repo> <id> --take`).
+- Arnfar platform mode uses no work worktree and no automatic merge. The board commands may be used there.
+- After `integrate` has refused a target such as `main` and a person has merged by hand, the worktree, the branch `work/<id>` and the claim stay. No command cleans them up: `git worktree remove <folder>`, `git branch -d work/<id>`, then `work-board.sh release <repo> <id>`, run while the checkout is still on the branch that was merged into (`git branch -d` refuses from another branch).
+- `tools/work-tree.sh` does not read the `integrate:` key: it merges into the base branch the claim names and refuses only the six names. That the target is the `integrate:` branch is a rule the session follows.
+- `integrate` removes the work worktree with the files git ignores there (dependencies, a local `.env`). It lists them first and does not ask.
+- The Stop hook keeps a session going once per note, and hands over nothing on the stop of a session that a Stop hook has just kept going (`stop_hook_active`): that note waits for the next stop, so two sessions that answer notes with notes cannot keep each other running. `WORK_BOARD_HOOKS=off` turns the two hooks off. Both were tested with fixtures, not in a real session.
+- A note for a session with no Stop hook (Codex, Cursor, bare mode, an ended session that cannot be resumed) waits until that session reads its notes by hand.
+- Any session can release any claim: the board has no owner check. The skill forbids releasing another session's claim to get past an overlap.
+
 ## 0.16.0 (2026-12-23)
 
 Checked by the static checks, by the eval cases (most ask what the workflow would do, three grade a written file; baselines in `evals/README.md`) and by one review test on planted defects. One full feature (a backend and a Tauri desktop app, 11 tasks) ran through the plugin as it stood after the first round of fixes; the texts changed after that have not been read by a full run (`docs/maintenance.md`, "Full feature run"). What each part rests on is in `docs/operating-guide.md` section 9.

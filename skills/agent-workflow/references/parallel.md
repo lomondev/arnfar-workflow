@@ -4,6 +4,8 @@ Read this when the user approves the first plan of a feature, before you launch 
 
 When the user asked for separate sessions, or `AGENTS.md` has `parallel: { sessions: auto }`, read the skill `parallel-sessions` too: tasks then run as sessions instead of sub-agents, scheduled by `tools/plan-graph.mjs`.
 
+When the session-start notice lists work of other sessions, or `bash <plugin-root>/tools/work-board.sh list <repo>` prints a claim, read the skill `work-board` too: other sessions hold paths of this repo, and it has the question to ask on an overlap.
+
 ## 1. Who writes what
 
 | Agent | Writes | Never writes | Done file |
@@ -88,7 +90,7 @@ The frontend, mobile and desktop chains start on the approved contract, not on `
 - **Servers and ports.** An agent starts a dev server only on a free port (`lsof -nP -iTCP:<port> -sTCP:LISTEN`), stops what it started, and never stops a server it did not start. Read the repo's `dev` and `start` scripts first: one that kills whatever holds its port (`lsof -ti tcp:<port> | xargs kill`) is never run in a parallel run; start the entry file directly with a port override, use a server the owner already runs, or write `not checked: no free way to start the server`. A screen task that needs a backend that is not built yet marks its live checks `not checked: backend not done`; the Backend check runs them.
 - **Migrations.** Before launching a `database` task, check whether a watch-mode backend is running from that checkout (the port from `conventions:` or `backend/CLAUDE.md`). Some apply a saved migration on reload: if one is up, ask the user first, and pass the answer in the prompt as `Watch-mode backend: up, owner approved` (otherwise `Watch-mode backend: none`); the agent stops only when it finds one up that the prompt did not approve.
 - **Databases.** Tests that write run only against a database whose name ends in `_test` or `_it`, one per area; a probe container is named after its task id.
-- **Git.** Agents still never run git commands that change anything. `git status` and `git diff` show every area's changes; each agent reads only the paths of its own `files:`.
+- **Git.** Agents still never run git commands that change anything (one exception, for a session started for work in a work worktree, on the person's yes: `<plugin-root>/skills/work-board/references/worktree.md`, exit 4; never a sub-agent). `git status` and `git diff` show every area's changes; each agent reads only the paths of its own `files:`.
 
 ## 7. Reviews in a parallel run
 

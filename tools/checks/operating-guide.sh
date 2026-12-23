@@ -3,6 +3,11 @@
 # eight sections and every table row its column count, and does not say again what a second reading found wrong.
 # Each AGENTS.md key of its table 5.1 and each environment variable of its table 5.2 is still named in a file that
 # the row gives as its reader: a key or a variable the plugin dropped fails here until the row goes too.
+# Since 0.17.0 it also keeps the work board sentences (the key integrate:, what it never covers, what a message from
+# another session cannot approve) and the branch names that tools/work-tree.sh integrate refuses.
+# After the review of 0.17.0 the numbers are tied to the scripts: the default of WORK_BOARD_STALE_HOURS is read from
+# tools/work-board.sh, and the refused names are compared both ways (a name the page gives and the tool lacks fails
+# too). More sentences are kept: a false one planted in their place failed no check before.
 # Not checked: a key or variable named outside those two tables, whether the reader acts on the name or only
 # mentions it, and whether the two tables list every key and variable the plugin reads.
 # Runs from the repo root on bash 3.2; needs python3. Calls bad "<message>" on failure.
@@ -71,7 +76,57 @@ section `Migrations to run`
 INFO installed copy: newest installed is <x>, this folder is <y>` |
 No skill states how a new session picks the feature up
 the next pull request or push to `main`
+| `parallel: { integrate: <branch> }` |
+| `WORK_BOARD_STALE_HOURS` |
+Without the key each of `start`, `sync` and `integrate` needs a yes in chat
+another target, a push, a pull request, a migration on a shared database or a release step
+it cannot approve a commit, a push, a merge into a refused branch or a permission prompt
+Nothing is picked for you, and another answer ("just do it here") is not taken: the question is asked again.
+no command of the plugin removes them
+With `integrate:` set this is still asked
+the commit of the work stays on `work/<id>`
+are refused by the tool whatever the key says
+| Exit 6 of `tools/work-tree.sh integrate`
+Nothing was merged
+No script reads this key.
+bash <plugin-root>/tools/work-board.sh list <repo>
+Start the session with `WORK_BOARD_HOOKS=off`
+| `WORK_BOARD_HOOKS` |
+`git branch -d` refuses from another branch
+the version 2.1.224 is the design's figure and was not checked
+never a sub-agent
+a claim with no id takes the id of the session that next writes it
 OG
+  # the work board (0.17.0): section 4, the row on main, names every target that tools/work-tree.sh integrate
+  # refuses, so a name added to the tool fails here until the page has it
+  if [ -f tools/work-tree.sh ]; then
+    og_r="$(grep -F '| Merge into `main` |' "$og")"
+    og_k="$(grep -F '| A merge into `main`' "$og")"
+    og_n="$(sed -n 's/^ *\(main|[a-z|/*]*\))$/\1/p' tools/work-tree.sh | head -1)"
+    [ -n "$og_n" ] || bad "operating-guide: cannot read the refused targets of tools/work-tree.sh (wanted one case line that starts with main|)"
+    while IFS= read -r og_s; do
+      [ -n "$og_s" ] || continue
+      printf '%s\n' "$og_r" | grep -qF -- "\`$og_s\`" || bad "operating-guide: the row \"Merge into main\" of section 4 does not name \`$og_s\`, which tools/work-tree.sh integrate refuses"
+      printf '%s\n' "$og_k" | grep -qF -- "\`$og_s\`" || bad "operating-guide: the row \"A merge into main, ...\" of section 3 does not name \`$og_s\`, which tools/work-tree.sh integrate refuses"
+    done <<OG
+$(printf '%s\n' "$og_n" | tr '|' '\n')
+OG
+    # and the other way: a name the page says the tool refuses is in the case line of the tool
+    for og_s in $(grep -o '`main`[^.|]* are refused by the tool whatever the key says' "$og" | grep -o '`[^`]*`' | tr -d '`'); do
+      case "|$og_n|" in *"|$og_s|"*) ;; *) bad "operating-guide: section 5.1 says the tool refuses \`$og_s\`, which the case line of tools/work-tree.sh integrate does not name" ;; esac
+    done
+    grep -q '`main`[^.|]* are refused by the tool whatever the key says' "$og" || bad "operating-guide: the row of \`parallel: { integrate: <branch> }\` no longer lists the refused names before \"are refused by the tool whatever the key says\""
+  fi
+  # the default of WORK_BOARD_STALE_HOURS is the one of the tool, in the row of the variable and in the row on stale claims
+  if [ -f tools/work-board.sh ]; then
+    og_n="$(sed -n 's/.*WORK_BOARD_STALE_HOURS:-\([0-9][0-9]*\)}.*/\1/p' tools/work-board.sh | head -1)"
+    [ -n "$og_n" ] || bad "operating-guide: cannot read the default of WORK_BOARD_STALE_HOURS from tools/work-board.sh"
+    grep -F '| `WORK_BOARD_STALE_HOURS` |' "$og" | grep -qE "anything else runs as $og_n \| $og_n \|" || bad "operating-guide: the row of WORK_BOARD_STALE_HOURS in section 5.2 does not give the default of tools/work-board.sh ($og_n) in its value and default cells"
+    grep -qF "\`WORK_BOARD_STALE_HOURS\` hours (default $og_n)" "$og" || bad "operating-guide: the row on stale claims in section 6 does not give the default of tools/work-board.sh ($og_n hours)"
+  fi
+  # the key covers no push: in its row of section 4 the word comes only after "The key never covers"
+  og_r="$(grep -F '| Local commits on `work/<id>` branches' "$og" | sed 's/The key never covers.*//')"
+  case "$og_r" in *push*) bad "operating-guide: the row on local commits on work/<id> branches names a push before \"The key never covers\": the key covers no push" ;; esac
   # the version sort the page gives is the one health-check.sh uses, and it puts 0.15.0 after 0.9.0
   grep -qF "sort -t. -k1,1n -k2,2n -k3,3n | tail -1" tools/health-check.sh || bad "operating-guide: tools/health-check.sh no longer sorts versions as section 8 of $og says"
   [ "$(printf '0.9.0\n0.15.0\n0.10.0\n' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" = 0.15.0 ] || bad "operating-guide: the version sort of section 8 does not put 0.15.0 last"
@@ -140,4 +195,4 @@ PY
 $og_k
 OG
 fi
-unset og og_p og_h og_t og_s og_k
+unset og og_p og_h og_t og_s og_k og_r og_n

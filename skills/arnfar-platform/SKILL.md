@@ -61,6 +61,7 @@ A lane B task that turns out to touch a contract or a §7 trigger stops that sta
   - **Across repos, either way: provider before consumer.** A consumer repo's coding tasks get the provider's `plan-be-<provider repo> done` in `depends-on:` (each repo's backend plan is `plan-be-<repo>.md`, its ids `be-<repo>-N`), never the bare `plan-be done`, which would include the consumer's own plan; two repos run side by side only when neither consumes what the other changes.
   - **Reviews.** A `review: yes` gate that runs while another agent writes in the same checkout is a task review over that task's files (Opus, no candidate id). Do not wait for it: start the next safe task meanwhile (`parallel.md` §4 step 2b). The sign-off review of §6 and its candidate id are taken only after every writer of that checkout has stopped and the full checks have run.
   - No worktree, one branch per repo. Separate sessions (`parallel-sessions`) follow the same writer limits and never use its worktree option.
+- **Work board.** `tools/work-tree.sh` and `parallel: { integrate: }` are not used here: no worktree and no automatic merge. The board commands of the skill `work-board` (`claim`, `list`, `overlap`, `note`) may be used: they write only local files under `.git`.
 
 ## 5. Models
 

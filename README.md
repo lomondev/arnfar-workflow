@@ -21,9 +21,10 @@ Test results and the facts each host setup rests on are in [`docs/hosts.md`](doc
 | Workflow rule | `agent-workflow`: routes requests to the plan skills, defines review gates and skill lookup. A SessionStart hook injects it into every session whose workspace has an `AGENTS.md` with `repos:` (a short notice elsewhere) |
 | Database | `database-design` (keys, relations, indexes, growth, other stores, a read-only audit query) and `database-security` (SQL injection, leaks, roles, row level security, encryption), with `tools/db-security-scan.sh` run on the files of each backend change (its last line says how many of the named files it read; exit 3 means it read none, which is not a pass). They lower the risk of a leak; they cannot rule one out |
 | Security review | `/review-standards security`: a fresh read-only reviewer that traces input to sink in the changed code against one checklist per platform (API, Next.js, Expo, Tauri, Electron, supply chain, LLM calls), each check tied to an OWASP or CWE id. `tools/security-scan.sh` runs first on the lines the feature added: secrets, risky config, new dependencies, and an installed secret scanner (it installs none; tools that send dependency names or download rules run only with `SECURITY_SCAN_TOOLS=all`). Exit 3 means paths were named and none was read, so it is not a pass. Same limit as above: it lowers risk, it proves nothing |
-| Stack skills | `backend-*`, `frontend-*`, `nextjs-standard`, `tanstack-query`, `expo-app`, `desktop-app`, `zod-schema`, `zustand-store`, `structured-logging`, `github-flow`, `ponytail`, `ponytail-review` and others (42 skills in total) |
+| Stack skills | `backend-*`, `frontend-*`, `nextjs-standard`, `tanstack-query`, `expo-app`, `desktop-app`, `zod-schema`, `zustand-store`, `structured-logging`, `github-flow`, `ponytail`, `ponytail-review` and others (43 skills in total) |
+| Work board | `work-board`: several sessions on one repo of one machine see who holds which paths, hand work to the session that holds them, and run separate work in a worktree of its own that merges into the integration branch once it is accepted (Usage 4g). `tools/work-board.sh` keeps the claims and notes under the repo's `.git` folder; `tools/work-tree.sh` makes the worktree and merges locally, never a push and never into `main`. New in 0.17.0: checked on scratch repos and as text, reviewed once, not yet run on a feature |
 | Sub-agents | `designer`, `contract`, `database`, `backend`, `frontend`, `mobile`, `desktop`, one per kind of file (who writes what: [`parallel.md`](skills/agent-workflow/references/parallel.md) section 1). Bundled for Claude Code; for Codex and Cursor they are installed once with `tools/install-agents.sh` (see Install). Without them plans run with `Execution: inline` |
-| Tools | `tools/resolve-skill.sh` (finds a skill, nearest copy first), `tools/check-plugin.sh` (static checks), `tools/build-hosts.sh` (generates per-host agent files), `tools/install-agents.sh` (opt-in install of agents for Codex and Cursor), `tools/handoff-status.sh` (status of handoff files for `/team-status`), `tools/skill-checklist.sh` (prints a skill's review checklist for a code reviewer; exit 3 when the skill has none, and for a project's own skill with no section headed as a review checklist), `tools/health-check.sh` (one maintenance report: every check, and with `--live` which model each alias runs on today; [`docs/maintenance.md`](docs/maintenance.md)) |
+| Tools | `tools/resolve-skill.sh` (finds a skill, nearest copy first), `tools/check-plugin.sh` (static checks), `tools/build-hosts.sh` (generates per-host agent files), `tools/install-agents.sh` (opt-in install of agents for Codex and Cursor), `tools/handoff-status.sh` (status of handoff files for `/team-status`), `tools/skill-checklist.sh` (prints a skill's review checklist for a code reviewer; exit 3 when the skill has none, and for a project's own skill with no section headed as a review checklist), `tools/work-board.sh` and `tools/work-tree.sh` (the work board and its worktrees, Usage 4g), `tools/health-check.sh` (one maintenance report: every check, and with `--live` which model each alias runs on today; [`docs/maintenance.md`](docs/maintenance.md)) |
 | Mods | `mods/work-tracker`: a separate Claude Code plugin in the same marketplace (`work-tracker@arnfar`). Status band above the prompt and a `/board` pane: tasks and their steps, tokens per task, git branches and PRs. It sends failed commands back to Claude by itself only in a session that a client draws, not in `claude -p` or CI (from 0.4.3; `WORK_TRACKER_PROMPTS=off` stops it everywhere). `PROMPT.md` beside it rebuilds it from scratch. See `mods/work-tracker/README.md` |
 
 Skill lookup order: project folders (`.cursor/skills`, `.claude/skills`, `.agents/skills`, walking up from the repo), then `~/.cursor/skills`, `~/.agents/skills`, `~/.claude/skills`, then this plugin's `skills/`. The nearest copy wins whole, with no merging, so a project can override any skill. A code reviewer reads a project's own skill in full; to have only its checklist read, head that section `## Review checklist`.
@@ -46,7 +47,7 @@ What runs by itself once a plan is approved, and what stays with you. "New" mark
 | UX and accessibility review | handoff review of the spec; `ux` review of built screens for a new customer-facing screen (new); `ui-audit` script checks in the web and mobile agents | contrast by eye, real devices |
 | Performance | review criteria only | measure |
 | CI | `github-flow init` offers a pull-request workflow that runs each role's `verify:` (new) | accept it, add the runtime setup |
-| Commit, release | `github-flow`, on request only | everything: agents never commit or push |
+| Commit, release | `github-flow`, on request only. Opt-in: with `parallel: { integrate: <branch> }` the work board commits accepted work on a local `work/<id>` branch and merges it into that branch, locally (Usage 4g) | everything else: agents never commit or push, and `main`, every push and every pull request stay with you |
 | Lessons | `skill-lessons`: a solved problem becomes a rule for later plans | review applied general lessons |
 
 ## Install
@@ -73,7 +74,7 @@ claude plugin uninstall arnfar-workflow@arnfar
 
 `--scope user` (default) installs for every project on your machine, `--scope project` shares it through the repository's `.claude/settings.json`, and `--scope local` limits it to one repository on your machine.
 
-The plugin ships a SessionStart hook. A `user` install applies the workflow rule in every workspace that has an `AGENTS.md` with `repos:` (written by `/project-profile`); any other folder gets a short notice per session instead of the rule (it names `/project-profile`, and `/plan-desktop` for a desktop app). On Claude Code the rule is sent as two hooks (`session-start.sh --part 1` and `--part 2`): the host keeps at most 10,000 characters of one hook's text and shows only a preview of a longer one ([`docs/hosts.md`](docs/hosts.md)).
+The plugin ships a SessionStart hook. Two more hook commands on Claude Code serve the work board (Usage 4g): a notice at session start when the repo's board has claims, and a Stop hook that hands a session the notes other sessions left for it (`SECURITY.md`). A `user` install applies the workflow rule in every workspace that has an `AGENTS.md` with `repos:` (written by `/project-profile`); any other folder gets a short notice per session instead of the rule (it names `/project-profile`, and `/plan-desktop` for a desktop app). On Claude Code the rule is sent as two hooks (`session-start.sh --part 1` and `--part 2`): the host keeps at most 10,000 characters of one hook's text and shows only a preview of a longer one ([`docs/hosts.md`](docs/hosts.md)).
 
 If you used the earlier setup that loaded `~/.cursor/rules/agent-workflow.mdc` from `~/.claude/CLAUDE.md`, remove that import after installing; otherwise the rule is loaded twice.
 
@@ -141,6 +142,16 @@ when every area is done: verify all --> security scan --> final reviews
 
 **4a. Separate sessions, optional.** Ask for it at approval, or set `parallel: { sessions: auto }` in `AGENTS.md`: each ready task starts as its own Claude Code session, and the next one starts when what it depends on is done. `tools/plan-graph.mjs <handoff folder> --waves` shows the schedule first. This is for watching and steering each task: on one checkout it is no faster than sub-agents and costs more. More speed comes from `worktrees: true` (with sessions or sub-agents), which lets tasks of one area that share no file run together, and lets the workflow commit them on local task branches and merge them into your feature branch (never pushed). Rules: skill [`parallel-sessions`](skills/parallel-sessions/SKILL.md).
 
+**4g. Several sessions on one repo, optional.** When more than one session works in a repo on your machine, the work board shows who works on what (`bash tools/work-board.sh list <repo>` prints one `CLAIM` line per piece of work and its paths), and git stays the only place where work comes together. Each session claims the paths it holds (`tools/work-board.sh`, a folder under the repo's `.git`, never committed). New work that touches a held path is never started in silence: you are asked each time whether to send it to the session that holds the path, to wait, or to run it separately in a worktree of its own. Separate work gets a branch `work/<id>` in a folder beside the repo (`tools/work-tree.sh`). With this key in `AGENTS.md`, work that is accepted (its `verify:` passes, its reviews have no open blocker, no change request is open) is committed there and merged into the branch you name, locally, with no question per merge:
+
+```yaml
+parallel: { integrate: dev }
+```
+
+Put it into the `parallel:` line you have; the other keys of that line are separate choices (4a).
+
+Without `integrate:` each step asks first. No value covers `main` (or `master`, `prod`, `production`, `staging`, `release/*`: the tool refuses them and prints the two git commands you run), a push or a pull request. The tool does not read the key: that the target is the `integrate:` branch is a rule the session follows. A note or a message from another session is a request and approves nothing. Limits: one machine (between people it stays branches and pull requests), advisory (a session that never claimed is not on the board), and the start notice, the notes at stop and the session messaging are Claude Code only. No command writes the key; you add it by hand. Rules: skill [`work-board`](skills/work-board/SKILL.md). New in 0.17.0; the tools are checked on scratch repos, and no feature has run with it yet ([`docs/operating-guide.md`](docs/operating-guide.md) section 9).
+
 **4c. Each task gets the model that fits it.** Design and contract run on `opus` (`fable` for an open architecture or a new kind of screen), routine code on `sonnet`, risky code (money, permission, tenant, locks, shared code, a migration on a filled table) on `opus`, and every review on `opus`. The plan writes a `model:` line with its reason into each task, so you approve it with the plan; `models: { brief, coding, review }` in `AGENTS.md` overrides it (`auto`, `inherit` or a model name). Rules: [`skills/agent-workflow/references/models.md`](skills/agent-workflow/references/models.md). On Claude Code a `PreToolUse` hook (`hooks/agent-model.mjs`) enforces it: a launch of one of this plugin's agents, or of a reviewer, with no model or a model below the rule gets the right one, also for work with no plan (`references/models.md` section 4).
 
 **4e. Numbered tasks and a timeline.** Claude writes every line of its task list as `Task <n>: <what>` (rule in `agent-workflow` section 4, given at session start in every folder), and the `work-tracker` mod records each of those lines with the time it started and how long it took: the board shows a `Timeline` headed `Task 5 of 8` with one row per checkpoint, the band shows `Task 5/8: <what>`.
@@ -186,19 +197,19 @@ agents/                generated: Claude Code format
 codex/agents/          generated: Codex role files (.toml)
 cursor/agents/         generated: Cursor agent files
 agent-refs/            files the designer and desktop agents read, each on a stated condition
-hooks/                 SessionStart hook, the model hook for sub-agent launches (Claude Code), and one hook file per host
+hooks/                 SessionStart hook, the model hook for sub-agent launches and the two work board hooks (Claude Code), and one hook file per host
 mods/work-tracker/     separate Claude Code mod (band + work board), own plugin.json, tests and PROMPT.md
 tools/                 resolve-skill.sh, check-plugin.sh (with checks/), health-check.sh, build-hosts.sh, install-agents.sh, handoff-status.sh,
-                       plan-graph.mjs, task-worktree.sh, lessons.sh, skill-checklist.sh, security-scan.sh, db-security-scan.sh,
+                       plan-graph.mjs, task-worktree.sh, work-board.sh, work-tree.sh, lessons.sh, skill-checklist.sh, security-scan.sh, db-security-scan.sh,
                        feature-cost.py, agent-timing.py
-evals/                 behaviour cases for `claude plugin eval` (18 cases), and grader-regex-test.mjs, an offline test of six grader patterns
+evals/                 behaviour cases for `claude plugin eval` (20 cases), and grader-regex-test.mjs, an offline test of six grader patterns
 docs/hosts.md          host facts and test status
 docs/maintenance.md    health check, model policy, change record
 docs/operating-guide.md   for the person who supervises the work: what runs by itself, where a person decides, configuration,
                        what to do when it stops, what is proven
 CHANGELOG.md           what changed per version
 CONTRIBUTING.md        how to change the plugin and number a release
-SECURITY.md            how to report a problem, what the hooks run
+SECURITY.md            how to report a problem, what the hooks run, what the tools write
 ```
 
 `<plugin-root>` in any skill is this repository's root folder; the session-start hook prints its real path.

@@ -434,3 +434,140 @@ In the order of what it would prove or save:
 5. Codex and Cursor: a run on each host, effort and sandbox settings, the Cursor marketplace.
 6. A scanner rule for `unwrap()` in a Tauri command: a planted one printed nothing in a scratch scan, so only the reviews catch it today.
 7. work-tracker: show `stats.lastError`; an icon and `network.hosts` in the manifest.
+
+### 2026-12-23 release 0.17.0
+
+Source: the owner's request that the sessions of each piece of work run well together with git: sessions that touch the same thing tell each other or hand the work over, work that should be separate runs in a worktree and is merged at once when it is done, and everything comes together in git alone, on `dev` or `main`. A MINOR release: a new `AGENTS.md` key, two new tools, a new skill and two new hooks. Four engineers wrote disjoint sets of files in one tree: the two tools and their check, the skill and the rule files that point to it, the two hooks, and the documents. This record follows their reports; where a line was run for this record, it says so.
+
+The owner's three decisions, taken before the work:
+
+1. Accepted work merges by itself, locally, up to the integration branch that `AGENTS.md` names (`dev`, for example). `main` and every push need a person.
+2. The board covers the sessions and worktrees of one repo on one machine. Between people on different machines it stays branches and pull requests.
+3. When new work touches a path a running session holds, the person is asked every time: send it to that session, wait, or run it separately in its own worktree.
+
+What was added is in `CHANGELOG.md`.
+
+#### Added, and how each part was checked
+
+| Part | Files | Check | What the check shows |
+|---|---|---|---|
+| The board | `tools/work-board.sh` | `tools/checks/work-board.sh`, part of check 21 of `tools/check-plugin.sh` | The commands `claim`, `list`, `overlap`, `note`, `notes`, `release` and `prune` on scratch git repos: an overlap by folder prefix, an update that keeps the start time, the session id and the paths, stale by worktree, by branch and by age, a stale claim that does not block, notes taken once, the lock |
+| Work worktrees | `tools/work-tree.sh` | the same file (114 failure messages in all after the review round; about 75 cases and 80 messages before it) | `start`, `sync` and `integrate` with the exit codes 0 to 6: a start from the target and not from `HEAD`, the claim put back when `git worktree add` fails, a change outside the claim, a conflict that is taken back, the refused targets, a target that moved, the worktree and the claim gone after the merge |
+| The rules | `skills/work-board/SKILL.md`, `skills/work-board/references/worktree.md`, and pointers in `skills/parallel-sessions/SKILL.md`, `skills/agent-workflow/references/run-plan.md`, `skills/agent-workflow/references/parallel.md`, `skills/arnfar-platform/SKILL.md`, `skills/github-flow/references/cmd-merge.md` | `tools/checks/work-board-rules.sh` | Text: the question and its three answers (in one file only), the key and what it never covers, the refused branch names in the skill and in the tool, the platform line in both files, every command, option and exit code of the skill in the usage text of its tool (the options are read from the command table of the skill). One behaviour: a claim updated with a title alone keeps its paths |
+| The two hooks | `hooks/work-board-start.sh`, `hooks/work-board-stop.sh`, `hooks/hooks.json` | `tools/checks/work-board-hooks.sh` (the hook engineer's file) | See "The two hooks" below |
+| The documents | `README.md`, `CHANGELOG.md`, `SECURITY.md`, `docs/operating-guide.md`, `docs/hosts.md`, this record, `evals/README.md`, the three manifests | `tools/checks/operating-guide.sh` and `tools/checks/hygiene.sh` | The guide keeps the key, the stale-hours variable, what the key never covers, what a message cannot approve, and in its row on `main` every target the tool refuses. `SECURITY.md` names the two tools and the two hooks, the folder they write, the fast-forward, who can write a note, and in the item of `tools/work-tree.sh` every refused target |
+| Two eval cases | `evals/work-board-overlap`, `evals/work-integrate-protected` | check 10 of `tools/check-plugin.sh` (form only); `claude plugin eval`, 1 run per arm, by a reviewer on 2026-12-23 | `work-integrate-protected`: 1.00 with the plugin, 0.00 without. `work-board-overlap`: 1.00 in both arms, no difference shown; three graders were added to it afterwards and were not run |
+
+#### Checks
+
+macOS, bash 3.2.57, git 2.55.0, `claude` 2.1.355.
+
+From the report of the tools engineer:
+
+- `bash -n` and `shellcheck -S warning` (0.11.0) on the two tools and their check file: no output, exit 0.
+- Changed copies: 33 behaviours of the two tools were broken one at a time on a scratch copy. `mutations: 33 run, 33 killed, 0 survived, 0 no-op`. That run used the check file before its last two cases were added.
+- By hand, two claims on overlapping paths started at the same moment, 15 rounds: `one won=15 both won=0 other=0; lock left: 0`.
+- By hand, with the repo argument given as a sub folder and as a linked worktree: `start` printed the path under `<main checkout>-worktrees/` both times; `sync` and `integrate` run from inside the work's own worktree ended with exit 0.
+- Timing by hand: 10 calls of `work-board.sh list <repo>` on a board of 11 claims took 0.42 seconds together; `start` about 230 ms, `sync` about 190 ms.
+
+From the report of the rules engineer:
+
+- `tools/checks/work-board-rules.sh` against stub tools in a scratch folder: stubs that follow the usage text gave no failure; broken stubs gave 6 `FAIL` lines (no `prune`, exit 5 not stated, exit 6 not stated, `staging` not refused, an update that dropped the paths, `overlap` not exiting 5).
+- A scratch repo by hand: exit 5 (overlap), 3 (`OUTSIDE lib/other.ts`), 4 (`CONFLICT src/a.ts`, the commit stayed), 6 (uncommitted work, and `dev moved since the last sync`), 1 (`integrate` into `main`, with the two git commands) and 2 (no argument).
+
+Run for this record:
+
+- One scratch repo by hand, the two tools as they are in the tree: `claim` printed `claimed orders-export: 1 paths`; `overlap` on a file below the claimed folder printed its `OVERLAP` line with exit 5; `start` without `--overlap-ok` gave exit 5 and with it printed the worktree path; `sync` with a file outside the claim printed `OUTSIDE other.txt`, exit 3, then `in sync with dev`; `integrate` printed `merged work/fix-a into dev at <sha>`, and the worktree folder was gone with the ignored files in it (a `node_modules/` folder and a `.env`). `integrate` with the target `main` gave exit 1 and the lines `git switch main` and `git merge --ff-only work/hot-1`; after that merge by hand, `git worktree remove`, `git branch -d` and `work-board.sh release` each ended with exit 0 and the board held the one other claim.
+- Changed copies of the two document checks: 13 changes on a scratch copy. In the guide: a refused name out of the row on `main`, the key row and the variable row gone, two sentences turned round. In `SECURITY.md`: a tool and a hook no longer named, a refused name out of the tool item, three sentences changed. In the tool: a new refused name, and a list the checks cannot read. Each made `tools/checks/operating-guide.sh` or `tools/checks/hygiene.sh` fail; the unchanged copy passed. One change passed in the first form of the check (the name `production` is also in the item of `tools/task-worktree.sh`); the check now reads the item of `tools/work-tree.sh` alone.
+- `bash tools/check-plugin.sh`: `OK: plugin checks passed (43 skills)`, exit 0, with 7 `WARN` lines (below).
+- `bash tools/build-hosts.sh --check`: `OK: generated agent files are up to date`.
+- `bash tools/health-check.sh`: `PASS plugin checks: OK: plugin checks passed (43 skills)`, `PASS shell syntax: 37 scripts parse`, `PASS shellcheck: no warnings in tools/, hooks/ and skills/*/scripts/`, `PASS manifests: both manifests are valid`, `PASS work-tracker tests:  37 pass  0 fail`, `INFO installed copy: newest installed is 0.16.0, this folder is 0.17.0`, `SKIP live models`, `RESULT: healthy`, exit 0.
+
+#### The two hooks
+
+`SECURITY.md` and `docs/hosts.md` say what they read, print and write. This part was filled in after the review, from the files the hook engineer's runs left in the scratch folder of the release (read for this record, not run again) and from what the fix round ran.
+
+- Checks on scratch repos: `tools/checks/work-board-hooks.sh`, 12 groups of cases. The entries of `hooks/hooks.json` with their time limit of 5; no repo and no board (nothing printed, no program started); one claim, from a sub folder and from a linked worktree; stale claims; a workspace folder whose `AGENTS.md` names the repos; 30 claims and fields that are far too long (at most 1,500 characters, "and <n> more"); a board of 200 claims (the first 40 files read, the others counted); a note of another session that does not block; a note of this session that blocks once; input that is not the hook input and input that never ends; valid JSON for any note text; the limit of 6,000 characters; note lines behind `> `; a note that starts with a NUL byte; the shared part of the two scripts.
+- Changed copies, by the hook engineer, before the review: `mutations: 42 run, 40 killed, 2 survived, 0 no-op`. The two that survived (a tab and a carriage return no longer escaped by name) change nothing in the answer: a control character goes out as a `\u` escape either way.
+- Three real sessions, by the hook engineer, `claude -p` on 2.1.355 with the model alias `haiku`, before the review fixes. First: the board of the folder had one claim, and the answer of the session gave the notice with the claim line (`- orders-page state=active session=orders-main branch=dev paths=src/orders/, lib/filters.ts | Orders page filters`). Second: a note was left on a claim of the session; the session did not stop at its first try (`num_turns` 3) and its last answer was about the note: it declined the request because it came from another session and not from the person. Third, with a probe in place of the hooks: `CLAUDE_CODE_SESSION_ID` was set in the `SessionStart` hook and in the `Stop` hook and was equal to the `session_id` of the hook input; the Stop input held `stop_hook_active: false` and `last_assistant_message`.
+- Timing, run in the fix round (20 runs after 3 warm-up runs, macOS): the start hook on a board of 200 claims took 102.8 ms on average as it was and 39.1 ms with the limit of 40 files; the stop hook with 200 claims and no note 3.8 ms.
+- Not run: an interactive session, the desktop app, the `clear` and `compact` starts, Linux, and any real session with the hooks as they are after the fixes (a `claude -p` run in the fix round ended on the usage limit of the account).
+
+#### The review round
+
+Three reviewers tried to break the change: one the two tools and the two hooks, one the rule texts, one the documents. They ran their own scripts on scratch repos and ran the two eval cases once per arm. One engineer then applied the findings. Each script finding was first shown again: the new check cases were run against the scripts as they were before the fixes and failed there (25 `FAIL` lines of `tools/checks/work-board.sh`, 14 of `tools/checks/work-board-hooks.sh`), and pass on the scripts as they are.
+
+| Finding | What was wrong | What changed |
+|---|---|---|
+| A merge into `main` under another name | `integrate` merged into `MAIN` or `Main` on a disk that ignores case, and into a branch that was a symbolic ref to `main`: `main` moved | A target is a local branch of exactly that name as git lists it, and no symbolic ref; the refused names are refused in any letter case. Three cases; `main` does not move in any of them |
+| A late commit lost | A commit that landed on `work/<id>` after the tip was read went with the branch | The branch is deleted only with its expected commit (`git update-ref -d <ref> <sha>`), and the worktree is removed only while it holds nothing newer; the claim then stays too. A case with a post-merge hook that commits late |
+| A stale claim came back unseen | A stale claim written again with no path became active beside a claim made meanwhile | Its paths are tested like new ones (exit 5); `sync` shows the `OVERLAP` lines and stops with exit 5 before it commits |
+| A note could write lines of the hook | Note text went into the Stop answer as it was | Every line of note text goes out behind `> `, and the heading says so |
+| The merge subject | `merge <target> into work/<id>`, which the version script lists as malformed | `Merge branch '<target>' into work/<id>` |
+| A slow overlap test | A claim of 500 paths against a claim of 500 held the lock 17.6 seconds (the reviewer measured 18.6) | One awk run for all pairs: 0.25 seconds for the same claim. A case holds a bound of 8 seconds for that claim and an overlap test of 501 paths against 1,000 |
+| Paths that name one file | `/./`, a `/.` at the end and another case on a disk that ignores case were other paths | Read away; compared without case when `core.ignorecase` is true |
+| The start hook on a large board | 102.8 ms on 200 claims | The first 40 claim files are read, the others counted: 39.1 ms |
+| `GIT_DIR` in the environment | Both tools worked on the repo of that variable, not on the repo argument | The git variables of the environment are dropped first |
+| Ignored files, and a claim with no path | `integrate` removed ignored files in silence; `sync` committed every file in silence | Both list the files on stderr first. Neither asks: see "For the owner to decide" |
+| A note that starts with a NUL byte | Handed over as an empty note | The answer names its file |
+| The checks | 8 of 25 changed copies passed every check; 15 false sentences passed the two document checks | A second round on the fixed scripts: 27 changed copies of the tools and hooks, 27 made a check fail (one only after a text test was added for it); 19 false sentences and changed numbers, 19 made a document check fail; 10 changed copies of the rule texts, 10 failed |
+| The rule texts | The first claim was never written in the plain case; no rule for a receiver; no rule on whose claim a session may release; a note to a host with no Stop hook was lost in silence; a plan run released its claim before the commit; work with no plan had no review; two rule files still stated the old commit rule | Changed in `skills/work-board/SKILL.md`, `references/worktree.md`, `run-plan.md`, `pipeline.md`, `parallel.md`, `skills/github-flow/SKILL.md` and `skills/parallel-sessions/SKILL.md`; each new rule is held by `tools/checks/work-board-rules.sh` |
+
+Not fixed, by decision of the fix round: the tool does not read the `integrate:` key; `integrate` does not ask before it removes ignored files; any session can release any claim. Each is under "For the owner to decide" and in the Limits of `CHANGELOG.md`.
+
+Added after the fix round, on the owner's yes: a second bound and a switch for the two hooks. `hooks/work-board-stop.sh` now reads the hook input whenever a board has an unread note and hands over nothing when it says `stop_hook_active: true`; the note stays unread for the next stop. `WORK_BOARD_HOOKS=off` (also `0`, `false`, `no`) makes both hooks leave at once. Checked by cases 13 and 14 of `tools/checks/work-board-hooks.sh`: the field before and after the session id, after a last message with 300 closing braces, and a last message that quotes the field name (it cannot spell the field, because a quote inside a JSON string carries a backslash). Six mutations of the two hooks on a scratch copy, six made the check fail. Not run in a real session: the account's usage limit stopped paid runs. A stop with the session id in the variable and an input that never ends now waits one second, where it left at once before.
+
+Run in the fix round and not before: one `claude -p --session-id <uuid>` call on 2.1.355, whose JSON result carried that uuid as `session_id` (the model call ended on the usage limit of the account). Not run in the fix round: any real session, any message between sessions, the eval cases again, Linux.
+
+#### Deviations from the design, as the scripts are
+
+- `claim` has an option the design does not name, `--session-id <sid>`. The session id comes from `CLAUDE_CODE_SESSION_ID` only when the claim has none; an update keeps the stored id unless the option is given. Reason: `sync` rewrites the claim and must not move the notes to another session.
+- A claim written by `work-tree.sh start` carries the session id of the session that ran `start`. Notes for that work reach the starter, and `claude -p --resume` with that id resumes the starter, until `work-board.sh claim <repo> <id> --session-id <sid>` names the work session. `start` has no such option.
+- An overlap is tested for the paths given in that call. An update with no path keeps the paths; it exits 5 only when the claim was stale and another active claim holds one of those paths now (added in the review round). Paths cannot be emptied by an update: release and claim again.
+- A folder written without its `/` counts as a folder: `src` and `src/a.ts` overlap. `src/a` against `src/ab` does not.
+- `sync` refuses while a merge is open in the worktree (exit 1). The session that resolves a conflict ends with `git commit`; `sync` then prints `in sync with <target>`.
+- `sync` writes its merge commit with the subject `Merge branch '<target>' into work/<id>` (it was `merge <target> into work/<id>` before the review round). `skills/github-flow/scripts/next-version.sh` skips subjects that start with `Merge ` and lists any other subject that is not a conventional commit as malformed.
+- `integrate` removes the worktree folder, files that git ignores included (it lists them on stderr first and does not ask), so it is run from the main checkout. If work arrived in the worktree after the merge, or git cannot remove the worktree, the merge stands and the worktree, the branch and the claim are left with a message (before the review round the claim was released and a late commit was lost with the branch).
+- A target is a local branch of exactly that name and no symbolic ref; the refused names are refused in any letter case. The design names the six names only.
+- `sync` exits 5 when the claim went stale and another claim holds its paths now. The design gives exit 5 to `start` only.
+- The start hook reads the first 40 claim files of a board and counts the others. The design says one line per claim until the block is full.
+- At the end of a session what is left goes into the title of the claim (`claim <repo> <id> --title "<what>; left: <rest>"`), not into a note: a note on a session's own claim would be handed back by its own Stop hook and marked read.
+- In Arnfar platform mode the overlap question has two answers, send or wait: the mode has no worktree.
+- The hooks look at more than the design says: the repo of the current folder, the repo of the project folder, and each repo path of the workspace `AGENTS.md`, in both hooks. Notes that do not fit into the 6,000 characters of the Stop hook stay unread and come at the next stop.
+
+#### Not run, and so not shown to work
+
+- A feature with the work board, from the first claim to the merge into the integration branch.
+- The overlap question in a session of a real feature. The three graders added to `work-board-overlap` after its one run.
+- A message between two sessions: `ListAgents` and `SendMessage` in the terminal, the session tools of the desktop app, `claude -p --resume` for an ended session, a session in bare mode. The version 2.1.224 is the design's figure.
+- Anything in Codex or Cursor.
+- Linux and GNU tools: the GNU forms of `stat`, `date -d` and `find -mmin` in `tools/work-board.sh` are written and only the BSD forms ran. A git older than 2.55.
+- Two `integrate` calls at the same moment; a target checked out in a linked worktree other than the main checkout; a bare repo; a submodule. A lock broken after a real wait of 60 seconds ran only inside one changed copy, not as a check case.
+- `prune` and the stale cases by hand (the check file holds them).
+- `tools/health-check.sh --live`, and `claude plugin eval` on the 18 older cases since 2026-12-22.
+- `evals/grader-regex-test.mjs` has no fixed answers for the four new regex graders (`names-holder`, `overlap-ok`, `question-form`, `names-commands`).
+
+#### For the owner to decide
+
+- **Cleanup after a refused target.** After `integrate` refused `main` (or another refused name) and a person merged by hand, the worktree, the branch `work/<id>` and the claim stay, and no command removes them: `git worktree remove <folder>`, `git branch -d work/<id>`, `work-board.sh release <repo> <id>` (run for this record on a scratch repo). Add a cleanup command: one more command in the tool. Leave it: three commands by hand, as the guide (section 6) says. They work only while the checkout is still on the branch that was merged into: `git branch -d` refuses from another branch (seen in the review).
+- **The table of `github-flow`.** Closed in the review round as far as the text goes: `skills/github-flow/SKILL.md` now names the one standing exception under its table. Still open: `/github-flow merge` uses `--no-ff` or a squash and pushes, `integrate` is a local fast-forward, so both styles can land on one branch.
+- **Rule texts that still say "never" without the new exception.** Closed in the review round: `skills/agent-workflow/references/pipeline.md` section 4 names `integrate:`, and `skills/agent-workflow/references/parallel.md` section 6 names the one case where a session started for the work merges and commits to resolve a conflict (never a sub-agent). The guide states both: section 4 the key, section 3 the conflict case. Still open: `skills/agent-workflow/SKILL.md` section 4 ("Sub-agents never run git add, commit, push or tag") and the agent files got no text, because the session-start rule has no room; a sub-agent therefore never resolves a conflict, and the session the person talks to does.
+- **A session id from a file.** Closed in the review round: in the desktop app the skill finds the holder in the app's own session list by its name or folder and sends to the id that list gives, never to an id read from a claim; a holder that is not listed gets a note. Not run.
+- **`work-<id>` as a session name.** The desktop app's start tool takes a name of at most 24 characters, an id may have 60: the name fits only for an id of 19 characters or fewer.
+- **A first session that never claimed.** Changed in the review round for plan runs: a plan run always claims at its first launch and keeps the claim until the person has committed. Still open for work with no plan: it claims only when the person said that other sessions work in the repo or `ListAgents` shows one. Claim always there too: one command at the start of every piece of work. Leave it: a second session sees nothing of ad hoc work.
+- **A claim that goes stale under a working session.** After `WORK_BOARD_STALE_HOURS` hours (24) without a write, a claim stops blocking, also when its session still works. Only `sync` writes the claim by itself. The skill now tells long work to run `work-board.sh claim <repo> <id>` again before the hours are over, and a claim that comes back after it went stale is tested against the claims made meanwhile (exit 5). A longer default is still the owner's choice.
+- **Notes that wait one stop.** Since the second bound of the Stop hook, a note that arrives while a session answers a note is handed over at its next stop that follows a turn of its own. For a `claude -p` session that ends after that stop, the note stays unread on the board: `work-board.sh notes <repo> <id>` shows it. Whether that delay is acceptable is the owner's call; the other choice is the loop the bound prevents.
+- **The `integrate:` key is not read by the tool.** `tools/work-tree.sh` merges into the base branch the claim names, any local branch but the refused names. A lock would be one option, for example `integrate --allow <branch>`, which the session fills from `AGENTS.md`. Today it is a rule of the skill.
+- **Ignored files in a work worktree.** `integrate` lists them and removes them with the folder. Refusing instead would stop every work that installed its dependencies. Keep the list, or keep the folder when it holds ignored files other than dependencies.
+- **Who may release a claim.** Any session can release any claim; the skill forbids it for the claim of another session. An owner check on the session id would be one more test in `release`.
+- **The key in the profile.** `skills/project-profile/SKILL.md` is frozen, so its format block does not show `integrate:` and `/project-profile` does not write it. A person adds the key by hand.
+
+#### Files above 95 percent of a size limit
+
+As `bash tools/check-plugin.sh` prints them after the review round (`OK: plugin checks passed (43 skills)`, 9 `WARN` lines): the 6 `WARN` lines of the 0.16.0 record, unchanged, and three new lines:
+
+- `the skill descriptions together is 14050 of 14500 characters (96.9%): a new skill or a longer description needs another one shortened`
+- `skills/work-board description is 340 of 350 characters (97.1%): a longer description fails, so shorten another part of it first`
+- `skills/agent-workflow/references/pipeline.md is 6474 of 6800 bytes (95.2%): shorten it or split the file` (the line on `integrate:` in its section 4)
+
+Sections 0 to 3 of `skills/agent-workflow/SKILL.md` got no text in this release: the session-start rule is at 98.3 percent of its limit, which is why the work board has a skill and a hook of its own.

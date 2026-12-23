@@ -45,6 +45,8 @@ they have retested and closed it: closing it announces on their behalf that
 the problem is gone, before they have looked. Set a `needs-retest` label
 instead, so they know it is their turn.
 
+**Work the work board merged.** With `parallel: { integrate: <branch> }` in `AGENTS.md`, the skill `work-board` fast-forwards accepted `work/<id>` branches into that branch, locally, with no question per merge. Nothing of it is pushed. Pushing that branch, a PR/MR from it and `main` (through `/github-flow release`) stay the person's request, made here.
+
 **Do not tag.** An rc is a handoff to people; deciding a build is ready for
 testers is a separate decision from merging code. Tagging every merge produces
 rc.1, rc.2, rc.3 from three features and leaves the test team unsure which

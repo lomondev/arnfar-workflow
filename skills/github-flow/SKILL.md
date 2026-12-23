@@ -38,6 +38,8 @@ implying the gate is as strong as GitHub's.
 | merge into `develop` | Only via `/github-flow merge`, after confirmation. |
 | merge into `main`, approve | Never. `main` goes through `/github-flow release`. |
 
+One standing exception, turned on by a person: with `parallel: { integrate: <branch> }` in `AGENTS.md`, `tools/work-tree.sh` commits on local `work/<id>` branches and fast-forwards that branch (skill `work-board` section 6). Never `main`, a push or a tag.
+
 "Fix the quota bug and commit it" said at the start of a long task authorises
 the fix, not the commit — nobody has seen the code yet. Ask again once it
 exists.

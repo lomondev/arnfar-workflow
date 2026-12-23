@@ -18,7 +18,9 @@ What sessions add: the user can open, watch and stop each one, this chat stays s
 parallel: { sessions: auto, max_writers: 3, worktrees: false }
 ```
 
-`worktrees: true` is the user's standing yes for **local commits on `task/<feature>/<id>` branches, merged into the current feature branch**. It never covers a push, a shared branch or a migration on a shared database. Without that line, make no worktree and no commit. The user can also say yes in chat for one run.
+`worktrees: true` is the user's standing yes for **local commits on `task/<feature>/<id>` branches, merged into the current feature branch**. It never covers a push, a shared branch or a migration on a shared database. Without that line, make no task worktree and no commit on a task branch. The user can also say yes in chat for one run.
+
+`integrate: <branch>` is a different key of the same `parallel:` line and a different yes, and neither key implies the other. `worktrees:` is about the task branches of one plan run, which `tools/task-worktree.sh` merges into the feature branch. `integrate:` is about a whole piece of work on a `work/<id>` branch, which `tools/work-tree.sh` merges into that branch once it is accepted. The skill `work-board` section 6 says what it covers and never covers.
 
 ## 2. The schedule
 
@@ -57,6 +59,8 @@ cd <repo or worktree> && env -u CLAUDECODE claude -p --agent arnfar-workflow:<ag
 Nobody can answer a permission prompt in such a session: what would prompt is denied. Never raise the permission mode, add `bypassPermissions` or widen permission rules to get past that; run the denied check yourself and tell the user.
 
 **Codex, Cursor.** No tested way to start a session: use sub-agents as `parallel.md` says.
+
+**A name for work of the board.** A session started for a piece of work of the skill `work-board` gets the name `work-<id>`, so other sessions can message it: in the terminal add `--name work-<id>` to the command above, in the desktop app pass it as the `name` of `start_session` (at most 24 characters there, so keep that id short). In the terminal also pass `--session-id <a new uuid>` (`uuidgen`, lower case) and write it on the claim at once, so notes for that work reach the work session and not you: `work-board.sh claim <repo> <id> --session-id <uuid>`.
 
 ## 5. Accept a result
 

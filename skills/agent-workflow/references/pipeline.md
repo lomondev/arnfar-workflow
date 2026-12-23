@@ -48,7 +48,7 @@ Each keeps its own yes from the user:
 - `git add`, commit, push, tag; a deploy; any signing or release step
 - creating a database or a remote; applying a migration to a shared database
 - accepting a `Contract change request`; an irreversible schema change; a native package
-- commits in worktrees (only `parallel: { worktrees: true }` allows them)
+- commits in worktrees (only `parallel: { worktrees: true }` allows them on task branches, and only `parallel: { integrate: <branch> }` on `work/<id>` branches, with the local merge of accepted work into that branch: skill `work-board` section 6)
 - anything the host's own permission rules ask the user
 
 One that is known at the stop is shown there as its own numbered line and is accepted only by a reply that names its number.
