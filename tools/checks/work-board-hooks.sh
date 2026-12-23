@@ -337,7 +337,8 @@ else
       else cp "$wbh_t/hard" "$wbh_t/r2/.git/arnfar-work/mine-1.notes/$(date +%s)-00003-$$"; fi
       wbh_stop "$wbh_t/r2" sid-me
       wbh_has "the stop answer for a note with quotes, control characters and Lao text" '{"decision":"block","reason":"' 'NOTE on mine-1'
-      case "$wbh_o" in *[!\ -~]*) bad "work-board-hooks: the stop answer holds a byte that is not printable ASCII (every other letter goes out as a \\u escape)" ;; esac
+      # tested as bytes: in a UTF-8 locale a range like [ -~] of the shell follows the sort order and leaves letters out
+      ! printf '%s' "$wbh_o" | LC_ALL=C grep -q '[^ -~]' || bad "work-board-hooks: the stop answer holds a byte that is not printable ASCII (every other letter goes out as a \\u escape)"
       if [ -n "$wbh_dec" ]; then
         wbh_decode "$wbh_t/hard" || bad "work-board-hooks: the stop answer for a note with a quote, a backslash, a tab, a line break, a carriage return, a control character, Lao and Thai text and '}{' is not valid JSON, or does not carry the note letter for letter"
       fi
