@@ -174,7 +174,8 @@ test('an error is sent once, Claude closes it with the tool, and it is never sen
     note: 'A one-off probe.',
     tool_use_id: 'x1',
   })
-  expect(JSON.stringify(closed.result)).toContain('Closed')
+  // A plain text: the engine refuses an object as the answer of a registered tool.
+  expect(closed.result).toBe('Closed.')
   await done('r2')
   // Sent once already: the unanswered one is not sent again, it waits for the user.
   await $.turn.start({ text: 'next', turnId: 'r3' })
@@ -214,7 +215,8 @@ test('a check that fails behind a pipe is detected, and fixed is refused until i
   expect(prompts[0]).toContain('3 fail')
 
   const refused = await $.tool.call({ tool: 'mcp__work-tracker__resolve_error', id: 'toolu_masked_1', outcome: 'fixed', note: 'done', tool_use_id: 'x2' })
-  expect(JSON.stringify(refused.result)).toContain('Not closed')
+  expect(typeof refused.result).toBe('string')
+  expect(String(refused.result)).toContain('Not closed')
 
   out = ' 15 pass\n 0 fail\nRan 15 tests across 4 files.'
   await $.turn.start({ text: 'fix', turnId: 'm2' })

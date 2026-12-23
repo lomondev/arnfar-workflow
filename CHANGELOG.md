@@ -2,6 +2,25 @@
 
 What changed for a user of the plugin, newest first. A version is the `version` of the three manifests. While the version is 0.x, a MINOR release may change handoff file formats or plan fields and a PATCH release holds fixes only (`CONTRIBUTING.md`). The cause and the check of each fix are in `docs/maintenance.md`. This file starts at 0.10.0; earlier releases are in the git history only.
 
+## 0.17.1 (2026-12-23)
+
+Ships the separate `work-tracker` mod in its version 0.5.0. The plugin's own skills, hooks, agents and tools are unchanged: its version is raised because every release has a number of its own (`CONTRIBUTING.md`, Versions). An install of the plugin alone changes in nothing but this number.
+
+### Changed
+
+- work-tracker 0.5.0: errors are collected while the work runs and sent back to Claude in one batch when the work of a request has ended. Before, the open errors were sent at the end of every main turn, up to 3 times in a row, and a task notification set that count back to zero, so a session with a workflow or a background agent behind its turn got fix turns in the middle of the work (18 tracker prompts against 25 of the person in one recorded session).
+- work-tracker 0.5.0: one batch for one request of a person. A task notification, a scheduled prompt, a message of another session, a prompt of a plugin and a typed command of the tracker (`/autofix`, `/board`) free no second batch. What the fix turn leaves open waits for the end of the next request; a toast says so once for a request.
+- work-tracker 0.5.0: the batch waits while an agent or a workflow still runs, and while a task list written for the request has a line not done (of a list kept line by line, only the lines written for this request; a line an agent marks done counts as done). Nothing holds for more than three hours, the task list counted from its last write, and `/tracker-reset` ends a hold (it also empties the error list, as before: what waited is not sent). A command started in the background holds nothing. The band says `auto: waits for the work`; the board says what it waits for. `Fix` and `/fix-errors` still send at once.
+- work-tracker 0.5.0: one batch names up to 20 errors (8 before) and gives the number of the others.
+- work-tracker 0.5.0: `resolve_error` answers with a plain text. Its answer was an object, which Claude Code 2.1.355 refuses as the result of a registered tool: the error was closed, and Claude read a tool error.
+- work-tracker 0.5.0: over its 60 rows the error list drops closed rows first. An open error waits for the end of the whole request now, and the failed look-ups made in between (each a closed row) pushed it off the list.
+- work-tracker 0.5.0: `resolve_error` still refuses `fixed` for every failed check; its answer now says that a row whose line ran no check and only names one is closed with `not_relevant`.
+- work-tracker 0.5.0: the manifest states the engine it needs (`engines`, Claude Code 2.1.333 or later: the build that brought the events the mod hooks by name).
+
+Checked: the mod's 156 tests under `claude plugin test` (119 new), three rounds of review by separate agents and two last checks of the fixes, whose 27 defects were fixed, 115 one-line breaks of the new behaviour of which 114 fail a test (one changes nothing that can be seen), two real headless sessions with a mod that only logs the engine's events, one that calls `resolve_error`, and three with a copy of the mod that has the test for a screen taken out and logs its decisions (one batch after the engine said `idle`, none while an agent or a workflow ran). Not run: the mod in a session with a screen. Limits and what each claim rests on: `mods/work-tracker/README.md`, "When the work has ended".
+
+An installed copy older than 0.5.0 keeps the old behaviour until it is updated (`mods/work-tracker/README.md`, Update).
+
 ## 0.17.0 (2026-12-23)
 
 Checked by the static checks: the two tools on scratch git repos (`tools/checks/work-board.sh`), the two hooks on scratch repos (`tools/checks/work-board-hooks.sh`) and the rule texts as text (`tools/checks/work-board-rules.sh`). Three reviewers then tried to break it; what they found is fixed or listed under Limits. No feature was run with the work board, no message was sent between two sessions, and nothing of it was run in Codex or Cursor. On Linux only the check files ran, in the CI run of the release. The two eval cases ran once per arm on 2026-12-23: `work-integrate-protected` scored 1.00 with the plugin and 0.00 without, `work-board-overlap` 1.00 in both arms (no difference shown; it got three more graders afterwards, not run yet). What each part rests on is in `docs/operating-guide.md` section 9 and in `docs/maintenance.md`, release 0.17.0.

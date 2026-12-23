@@ -96,8 +96,41 @@ export type Checkpoint = {
   closesAtTurnEnd: boolean
 }
 
-/** Which open errors are sent back to Claude when a task ends. */
+/** Which open errors are sent back to Claude when the work ends. */
 export type AutoFix = 'off' | 'checks' | 'all'
+
+/** Work that still runs behind the main turn: an agent's turn, or a workflow a call started. */
+export type Running = {
+  /** An agent's id, or the id of the tool call that started a workflow. */
+  id: string
+  /** A workflow's task id as its launch named it, else null. */
+  taskId: string | null
+  /** True for an agent known from the engine's list alone: no start of a turn of it was heard. */
+  isListed: boolean
+  at: number
+}
+
+/**
+ * Why the one batch of a request is held back: an agent still runs, a workflow still runs,
+ * or the task list that was kept for this request has a line that is not done.
+ */
+export type Hold = 'agents' | 'workflow' | 'plan'
+
+/** The errors of one request go out as one batch, once the work is at rest. */
+export type Batch = {
+  /** A main turn ended in the ordinary way and the batch of this request is not decided yet. */
+  isDue: boolean
+  /** Why it was held at the last look, null when it was not. */
+  hold: Hold | null
+  /** The whole task list was written during this request (a list that is sent whole), so its open lines count as work not done. */
+  isPlanLive: boolean
+  /** The lines of a list kept line by line (TaskCreate, TaskUpdate) that were written during this request, by their id. */
+  planKeys: string[]
+  /** When the task list was last written during this request; a line holds no longer than the longest hold after it. */
+  planAt: number
+  /** The toast that open errors wait for the next request was shown for this request. */
+  isKeptSaid: boolean
+}
 
 export type Pr = {
   number: number
@@ -141,6 +174,13 @@ declare module 'claude-code' {
       /** True while the switch WORK_TRACKER_PROMPTS is off: said on the band and the board. */
       isMuted: boolean
       checkpoints: Shaped<Checkpoint[]>
+      /** Agents at work: a turn of theirs started and has not ended, or the engine's list gives them as at work. */
+      agentsBusy: Shaped<Running[]>
+      /** Workflows a call started whose end was not reported yet. */
+      flowsOpen: Shaped<Running[]>
+      /** What `session.state` said last, set to idle at each load of the mod; null while the engine has not said. */
+      engineState: 'busy' | 'waiting' | 'idle' | null
+      batch: Batch
     }
   }
 }

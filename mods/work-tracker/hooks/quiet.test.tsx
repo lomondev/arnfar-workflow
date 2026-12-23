@@ -88,7 +88,7 @@ test('in a session that draws nowhere (claude -p) open errors start no turn, sta
 
   // The tool still closes one, and a failed check still closes only on a passing re-run.
   const closed = await $.tool.call({ tool: 'mcp__work-tracker__resolve_error', id: 'toolu_build_1', outcome: 'not_relevant', note: 'A scratch build.', tool_use_id: 'x1' })
-  expect(JSON.stringify(closed.result)).toContain('Closed')
+  expect(closed.result).toBe('Closed.')
   const refused = await $.tool.call({ tool: 'mcp__work-tracker__resolve_error', id: 'toolu_check_2', outcome: 'fixed', note: 'done', tool_use_id: 'x2' })
   expect(JSON.stringify(refused.result)).toContain('Not closed')
   expect((await ui.find({ type: 'Text', text: /ERRORS · 1 OPEN/ }))?.text).toBe('ERRORS · 1 OPEN')
@@ -136,6 +136,8 @@ test('with a person at the screen the prompt is a turn of its own after the answ
     return { text: '' }
   })
   on('prompt.submit', (_, e) => {
+    // A prompt of the person is let in and not counted: only the tracker's own are.
+    if (e.origin.kind !== 'plugin') return { text: e.text }
     order.push('tracker prompt')
     prompts.push({ text: e.text, kind: e.origin.kind, turnId: e.turnId })
     return { text: e.text }
@@ -159,7 +161,9 @@ test('with a person at the screen the prompt is a turn of its own after the answ
   expect(prompts[0]?.text).toContain('do not run it again')
 
   // The surface is read at each send: once the last client is gone, a new error is not sent.
+  // A new request of the person, so that the one batch of a request is free again and only the surface can stop it.
   surfaces = []
+  await $.prompt.submit({ text: 'deploy', wait: false, origin: { kind: 'composer' } })
   await $.turn.start({ text: 'deploy', turnId: 'i2' })
   await $.tool.call({ tool: 'Bash', command: 'make deploy', description: 'Deploy', tool_use_id: 'toolu_deploy_3' })
   await done('i2')

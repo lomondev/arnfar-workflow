@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, HookFailure, Register } from 'claude-code'
 
-import type { AutoFix, BranchInfo, Checkpoint, ErrorItem, ErrorKind, Pr, RepoInfo, Stats, Step, Task, TaskStatus } from '../types'
+import type { AutoFix, Batch, BranchInfo, Checkpoint, ErrorItem, ErrorKind, Hold, Pr, RepoInfo, Running, Stats, Step, Task, TaskStatus } from '../types'
 
 const EMPTY: Stats = {
   branch: null,
@@ -35,8 +35,35 @@ const RESOLVE_TOOL = 'mcp__work-tracker__resolve_error'
 /** $.store key: how often each error id was sent, kept apart from $.state so a lost state cannot send one again. */
 const SENT_KEY = 'sent'
 const MAX_SENT_KEPT = 200
-/** Auto-fix turns in a row without a prompt of yours: stops a fix loop. */
-const MAX_AUTO_RUNS = 3
+/**
+ * Batches the tracker sends by itself for one request of a person. One: the errors of a request are
+ * collected while the work runs and go out together when it has ended. What the fix turn leaves open,
+ * or adds, waits for the end of the person's next request, so the tracker cannot keep a session going.
+ */
+const MAX_AUTO_RUNS = 1
+/** Errors named in one batch; the rest are counted in its last line and stay on the board. */
+const MAX_BATCH = 20
+/**
+ * A prompt of one of these kinds is a request of a person (typed, sent from a phone or web client, an
+ * SDK host's own turn, a message through a Slack or Telegram channel) or the hand-off that gives a worker
+ * session its task: it starts a new round, and the round's one batch is free again. Every other kind (a
+ * task notification, a schedule, another session, an observer, a plugin, one the engine could not name)
+ * is the work going on, and resets nothing. The tracker can make none of the kinds listed here itself.
+ */
+const PERSON_ORIGINS = new Set(['composer', 'bridge', 'sdk', 'auto-continuation', 'slack-ping', 'channel', 'coordinator'])
+/**
+ * The longest any hold lasts, three hours: an agent or workflow whose end was not heard, an agent the engine
+ * lists as at work, and a line of the task list counted from its last write.
+ */
+const HOLD_MAX_MS = 3 * 60 * 60 * 1000
+const HOLD_LABEL: Record<Hold, string> = {
+  agents: 'an agent is still running',
+  workflow: 'a workflow is still running',
+  plan: 'the task list is not done',
+}
+const NO_BATCH: Batch = { isDue: false, hold: null, isPlanLive: false, planKeys: [], planAt: 0, isKeptSaid: false }
+/** The tracker's own slash commands: typing one is no request, and starts no round. */
+const OWN_COMMANDS = new Set(['tracker-reset', 'band', 'board', 'fix-errors', 'autofix'])
 /** WORK_TRACKER_PROMPTS set to one of these: the tracker starts no turn by itself. */
 const PROMPTS_OFF = new Set(['off', '0', 'false', 'no'])
 
@@ -54,6 +81,11 @@ const autoRuns = atom({ plugin: 'work-tracker', key: 'autoRuns' } as const, 0)
 const isMuted = atom({ plugin: 'work-tracker', key: 'isMuted' } as const, false)
 const checkpoints = atom({ plugin: 'work-tracker', key: 'checkpoints' } as const, [] as Checkpoint[], { shape: 'checkpoints-1' })
 const MAX_CHECKPOINTS = 40
+const agentsBusy = atom({ plugin: 'work-tracker', key: 'agentsBusy' } as const, [] as Running[], { shape: 'agents-1' })
+const flowsOpen = atom({ plugin: 'work-tracker', key: 'flowsOpen' } as const, [] as Running[], { shape: 'flows-1' })
+const engineState = atom({ plugin: 'work-tracker', key: 'engineState' } as const, null as 'busy' | 'waiting' | 'idle' | null)
+const batch = atom({ plugin: 'work-tracker', key: 'batch' } as const, NO_BATCH)
+const MAX_RUNNING = 60
 
 const AUTO_LABEL: Record<AutoFix, string> = { all: 'Auto-fix: all', checks: 'Auto-fix: checks', off: 'Auto-fix: off' }
 const AUTO_NEXT: Record<AutoFix, AutoFix> = { all: 'checks', checks: 'off', off: 'all' }
@@ -437,6 +469,17 @@ function reconcile(old: Checkpoint[], items: { content: string; status: unknown;
   })
 }
 
+/**
+ * The id of the one line a task list call wrote, for a list kept line by line (TaskCreate, TaskUpdate);
+ * null for a list that is sent whole (the app's plan, TodoWrite) and for a line with no id.
+ */
+function planLine(tool: string, input: Record<string, unknown>, result: unknown): string | null {
+  if (tool === 'TaskUpdate') return typeof input.taskId === 'string' && input.taskId !== '' ? input.taskId : null
+  if (tool !== 'TaskCreate') return null
+  const task = result !== null && typeof result === 'object' ? (result as { task?: { id?: unknown } }).task : undefined
+  return task !== undefined && (typeof task.id === 'string' || typeof task.id === 'number') ? String(task.id) : null
+}
+
 /** What a call of a task-list tool does to the checkpoints, or null when it is not one. */
 function planChange(tool: string, input: Record<string, unknown>, result: unknown, now: number): ((cur: Checkpoint[]) => Checkpoint[]) | null {
   const rows = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => x !== null && typeof x === 'object') : [])
@@ -527,14 +570,19 @@ function errorKey(tool: string, command: string, paths: string[], summary: strin
   return file !== undefined && tool !== 'Grep' && tool !== 'Glob' ? `file:${file}` : `${tool}:${summary}`
 }
 
-function fixPrompt(list: ErrorItem[]): string {
+function fixPrompt(list: ErrorItem[], left: number, isBatch: boolean): string {
+  // Many rows share one prompt: each is then shorter, so the batch stays readable.
+  const wide = list.length <= 8
   const rows = list.map((x, i) => {
-    const head = `${i + 1}. ${x.tool}${x.isCheck ? ' (check)' : ''}${x.summary !== '' ? ` · ${x.summary}` : ''}`
-    const cmd = x.command !== null ? `\n   command: ${clip(x.command, 300)}` : ''
-    return `${head}\n   id: ${x.id}${cmd}\n   error: ${clip(x.detail, 600)}`
+    const head = `${i + 1}. ${x.tool}${x.isCheck ? ' (check)' : ''}${x.isSubagent ? ' (sub-agent)' : ''}${x.summary !== '' ? ` · ${x.summary}` : ''}`
+    const cmd = x.command !== null ? `\n   command: ${clip(x.command, wide ? 300 : 200)}` : ''
+    return `${head}\n   id: ${x.id}${cmd}\n   error: ${clip(x.detail, wide ? 600 : 300)}`
   })
   return [
     `Resolve ${list.length === 1 ? 'this error' : `these ${list.length} errors`} from the work tracker.`,
+    ...(isBatch
+      ? ['They were collected while the work ran and are sent once, now that it has ended. Nothing more is sent by itself until the user asks for something again.']
+      : []),
     'For each one: find the cause, fix it, then run the same command or check again to prove it passes. A passing re-run closes it by itself.',
     `When no re-run can prove it, close it with the tool ${RESOLVE_TOOL} (id, outcome, note): outcome fixed, not_relevant (a probe, or already solved another way: change nothing for it) or cannot_fix (it needs the user). A failed check closes only on a passing re-run.`,
     'Every error below must end closed one of these ways; one left open is not sent again and waits for the user.',
@@ -544,6 +592,7 @@ function fixPrompt(list: ErrorItem[]): string {
     'If your last reply asked the user something or waits for their approval, say that again at the end of this reply.',
     '',
     ...rows,
+    ...(left > 0 ? ['', `${left} more open error${left === 1 ? ' is' : 's are'} on the work board and not in this prompt.`] : []),
   ].join('\n')
 }
 
@@ -585,7 +634,7 @@ async function whyNoPrompt($: EngineInterface): Promise<'env' | 'headless' | nul
 }
 
 /**
- * Sends live errors to Claude as a prompt; `consent` names the press that asked, null is auto-fix.
+ * Sends live errors to Claude as one prompt; `consent` names the press that asked, null is auto-fix.
  * It is a turn of its own, started once the session is idle (never `wait: false`): the answer of
  * the turn that just ended stays as it was written.
  */
@@ -593,7 +642,8 @@ async function sendFix($: EngineInterface, ids: string[] | null, consent: string
   // The last guard: with no press of a person behind it, nothing goes out where nobody is at a screen.
   if (consent === null && (await whyNoPrompt($)) !== null) return 0
   const all = await read($, errors)
-  const list = all.filter(x => isLive(x) && (ids === null || ids.includes(x.id))).slice(-8)
+  const live = all.filter(x => isLive(x) && (ids === null || ids.includes(x.id)))
+  const list = live.slice(-MAX_BATCH)
   if (list.length === 0) return 0
   const picked = new Set(list.map(x => x.id))
   const sent = await readSent($)
@@ -602,9 +652,176 @@ async function sendFix($: EngineInterface, ids: string[] | null, consent: string
   // Counted in both places before the prompt goes out: a send that is not counted could repeat for ever.
   await $.store.set(SENT_KEY, kept).catch(() => undefined)
   await update($, errors, cur => cur.map(x => (picked.has(x.id) ? { ...x, fixAttempts: sent[x.id] ?? x.fixAttempts + 1 } : x)))
-  const text = fixPrompt(list)
+  const text = fixPrompt(list, live.length - list.length, consent === null)
   void $.prompt.submit(consent !== null ? { text, consent } : { text }).catch(() => undefined)
   return list.length
+}
+
+/**
+ * Why the work of this request is not at rest, or null when it is. An agent whose turn started and has
+ * not ended, an agent the engine lists as pending, running or waiting, a workflow whose end was not
+ * reported, or a line of the task list that was written for this request and is not done.
+ * Nothing holds for longer than HOLD_MAX_MS: an end that was never heard, an agent the engine lists as
+ * running for ever (a teammate whose pane died), or a line that a session the tracker cannot hear ticked
+ * off, must not hold the batch for ever. The task list counts from its last write in this request.
+ * It never rejects: what cannot be read holds nothing.
+ */
+async function whyHeld($: EngineInterface): Promise<Hold | null> {
+  const now = await $.clock.now().catch(() => 0)
+  const isFresh = (x: Running): boolean => now - x.at < HOLD_MAX_MS
+  // The engine's own list, where it has one: who is at work, and who has ended. It does not hold a workflow's agents.
+  let listed: { id: string; status: unknown }[] | null = null
+  try {
+    const list: unknown = await $.agent.list()
+    if (Array.isArray(list)) {
+      listed = list.flatMap(a => {
+        const row = a as { id?: unknown; status?: unknown } | null
+        return row !== null && typeof row === 'object' && typeof row.id === 'string' ? [{ id: row.id, status: row.status }] : []
+      })
+    }
+  } catch {
+    // An engine with no agent list: the tracker's own count is all there is.
+  }
+  if (listed !== null) {
+    const rows = listed
+    const atWork = new Set(rows.filter(a => isAtWork(a.status)).map(a => a.id))
+    const ended = new Set(rows.filter(a => isEnded(a.status)).map(a => a.id))
+    // An entry the list says has ended is dropped, as is one known from the list alone that the list no longer
+    // gives as at work. An agent at work that is new here is noted with the time, so its hold has an end too.
+    await update($, agentsBusy, cur => {
+      // The list was read at `now`: it ends no entry that is newer (an ended agent woken again under its id,
+      // whose turn started while the list was read).
+      const kept = cur.filter(x => !(ended.has(x.id) && x.at <= now) && !(x.isListed && !atWork.has(x.id)))
+      // Only into the room that is left: cutting an old entry to make room would note it again at the next
+      // look with a new time, and past the cap the hold would then never run out.
+      const added = [...atWork]
+        .filter(id => !kept.some(x => x.id === id))
+        .slice(0, Math.max(0, MAX_RUNNING - kept.length))
+        .map(id => ({ id, taskId: null, isListed: true, at: now }))
+      return kept.length === cur.length && added.length === 0 ? cur : [...kept, ...added]
+    }).catch(() => undefined)
+  }
+  if ((await read($, agentsBusy).catch(() => [] as Running[])).some(isFresh)) return 'agents'
+  if ((await read($, flowsOpen).catch(() => [] as Running[])).some(isFresh)) return 'workflow'
+  const b = await read($, batch).catch(() => NO_BATCH)
+  const isPlanFresh = now - b.planAt < HOLD_MAX_MS
+  const points = isPlanFresh && (b.isPlanLive || b.planKeys.length > 0) ? await read($, checkpoints).catch(() => [] as Checkpoint[]) : []
+  if (points.some(c => c.status !== 'done' && (b.isPlanLive || (c.key !== '' && b.planKeys.includes(c.key))))) return 'plan'
+  return null
+}
+
+const isAtWork = (status: unknown): boolean => status === 'pending' || status === 'running' || status === 'waiting'
+const isEnded = (status: unknown): boolean => status === 'completed' || status === 'failed' || status === 'killed'
+
+/**
+ * The one place the tracker sends by itself. It runs when a main turn has ended in the ordinary way and
+ * again when the engine says the session is idle, and sends only when the work is at rest (whyHeld).
+ * One batch for one request of a person: what is open after it waits for the end of the next request.
+ */
+async function sendBatch($: EngineInterface): Promise<void> {
+  if (!(await read($, batch).catch(() => NO_BATCH)).isDue) return
+  const mode = await read($, autoFix).catch(() => 'off' as AutoFix)
+  // Nobody at a screen (no surface) or the switch off: nothing is sent and nothing is marked as sent.
+  // The errors stay open on the board, and resolve_error still closes them.
+  if (mode === 'off' || (await whyNoPrompt($)) !== null) {
+    await update($, batch, b => ({ ...b, isDue: false, hold: null })).catch(() => undefined)
+    return
+  }
+  const hold = await whyHeld($)
+  if (hold !== null) {
+    // Still due: the next end of a main turn, or the next idle, looks again.
+    await update($, batch, b => (b.hold === hold ? b : { ...b, hold })).catch(() => undefined)
+    return
+  }
+  // Taken before anything is sent: of two looks that run at once (the end of the turn and the idle
+  // that follows it) only one goes on. `update` may run the function again on a miss; the last run counts.
+  let isMine = false
+  await update($, batch, b => {
+    isMine = b.isDue
+    return b.isDue ? { ...b, isDue: false, hold: null } : b
+  })
+  if (!isMine) return
+  // First close the loop on what was already sent: still failing after its last send, it waits for you.
+  const stuck = await settleSent($).catch(() => 0)
+  if (stuck > 0) $.ui.toast(`Auto-fix: ${stuck} error${stuck === 1 ? '' : 's'} still failing after the fix, left for you (see /board)`)
+  const sent = await readSent($)
+  const due = (await read($, errors)).filter(
+    x => x.status === 'open' && attemptsOf(x, sent) < MAX_FIX_ATTEMPTS[x.kind] && (mode === 'all' || x.isCheck),
+  )
+  if (due.length === 0) return
+  const runs = await read($, autoRuns).catch(() => MAX_AUTO_RUNS)
+  if (runs >= MAX_AUTO_RUNS) {
+    // Said once for a request: a schedule or a busy workflow ends many turns, and each would say it again.
+    let isNew = false
+    await update($, batch, b => {
+      isNew = !b.isKeptSaid
+      return b.isKeptSaid ? b : { ...b, isKeptSaid: true }
+    }).catch(() => undefined)
+    if (isNew) $.ui.toast(`Auto-fix: ${due.length} open error${due.length === 1 ? '' : 's'} kept for the end of your next request (see /board)`)
+    return
+  }
+  await update($, autoRuns, n => n + 1).catch(() => undefined)
+  const n = await sendFix($, due.map(x => x.id), null).catch(() => 0)
+  if (n > 0) $.ui.toast(`Auto-fix: sent ${n} open error${n === 1 ? '' : 's'} to Claude, in one batch`)
+}
+
+/** What a notification's status says while its task still runs, lower case with spaces, `_` and `-` taken out. */
+const STILL_RUNS = new Set(['running', 'pending', 'inprogress', 'queued', 'started', 'waiting', 'resumed', 'asynclaunched'])
+
+/** The tool-call ids and task ids that a task notification reports as ended. */
+function endedTasks(text: string): Set<string> {
+  const out = new Set<string>()
+  // Only the head of a block is the engine's: an id written in the summary or the result (the task id of
+  // another run) must not end that run. A block ends a task only when its head says so: one with no status
+  // (a task that was resumed, a monitor's event) and one that says the task still runs end nothing. A status
+  // the tracker does not know counts as an end: a missed end holds the batch for three hours.
+  const take = (head: string): void => {
+    const said = /<status>([^<]*)<\/status>/i.exec(head)?.[1]
+    if (said === undefined) return
+    const status = said.toLowerCase().replace(/[\s_-]+/g, '')
+    if (status === '' || STILL_RUNS.has(status)) return
+    for (const id of head.matchAll(/<(?:tool-use-id|task-id)>\s*([^<\s]+)\s*<\/(?:tool-use-id|task-id)>/g)) {
+      if (id[1] !== undefined) out.add(id[1])
+    }
+  }
+  // One pass over the tags, by the part of a block they stand in. The engine writes a block as head, summary,
+  // result, then more of its own (diagnostics, usage). The summary and the result are text of a model, which
+  // can name any tag and quote whole notifications of other runs: nothing in them starts or ends a block.
+  // The summary ends at the first `</summary>`; the result at the `</result>` that no `<result>` inside it
+  // opened. Counting openers against closers instead would let one stray tag shift every block after it.
+  let part: 'none' | 'head' | 'summary' | 'between' | 'result' | 'tail' = 'none'
+  let headFrom = 0
+  let depth = 0
+  const tag = /<task-notification>(?=\s*<(?:task-id|tool-use-id)>)|<\/task-notification>|<\/?result>|<\/?summary>/g
+  for (let m = tag.exec(text); m !== null; m = tag.exec(text)) {
+    const t = m[0]
+    if (part === 'none') {
+      // Text before a block and between two blocks is no part of either.
+      if (t === '<task-notification>') {
+        part = 'head'
+        headFrom = m.index + t.length
+      }
+    } else if (part === 'head') {
+      take(text.slice(headFrom, m.index))
+      if (t === '<task-notification>') headFrom = m.index + t.length
+      else if (t === '<summary>') part = 'summary'
+      else if (t === '<result>') part = 'result'
+      else part = 'none'
+      depth = 0
+    } else if (part === 'summary') {
+      if (t === '</summary>') part = 'between'
+    } else if (part === 'between' || part === 'tail') {
+      if (t === '</task-notification>') part = 'none'
+      else if (t === '<result>' && part === 'between') part = 'result'
+    } else if (t === '<result>') {
+      depth += 1
+    } else if (t === '</result>') {
+      if (depth > 0) depth -= 1
+      else part = 'tail'
+    }
+  }
+  if (part === 'head') take(text.slice(headFrom))
+  return out
 }
 
 /** Serves the resolve_error tool: Claude closes an error, or hands it to you. */
@@ -618,8 +835,11 @@ async function resolveByClaude($: EngineInterface, input: Record<string, unknown
   const live = (await read($, errors)).filter(isLive)
   const hit = live.find(x => x.id === id) ?? (id.length >= 6 ? live.find(x => x.id.endsWith(id) || x.id.startsWith(id)) : undefined)
   if (hit === undefined) return `Not closed: no open error has the id ${id === '' ? '(none given)' : id}. It may be closed already.`
+  // A failed check never closes on Claude's word. That holds for a row whose command only named a check too:
+  // the tracker cannot tell it for sure from a check it could not follow (behind a launcher, in a script fed
+  // to a shell), so such a row is closed with not_relevant and a note, or by the same command passing.
   if (outcome === 'fixed' && hit.isCheck) {
-    return `Not closed: this is a failed check. Run it again (${clip(hit.command ?? hit.summary, 120)}); it closes by itself when it passes.`
+    return `Not closed: this is a failed check. Run it again (${clip(hit.command ?? hit.summary, 120)}); it closes by itself when it passes. If the line ran no check and only names one, close it with not_relevant and say so.`
   }
   const patch: Pick<ErrorItem, 'status' | 'resolvedBy' | 'note'> =
     outcome === 'fixed'
@@ -827,11 +1047,14 @@ export const register: Register = on => {
     await update($, isGitBusy, () => false).catch(() => undefined)
     const muted = (await whyNoPrompt($)) === 'env'
     await update($, isMuted, () => muted).catch(() => undefined)
+    // A load of the mod starts idle, and the engine raises the state again when it is not: a `busy`
+    // kept from before a reload would make every later batch wait for an idle that was already said.
+    await update($, engineState, v => (v === null ? null : 'idle')).catch(() => undefined)
     await $.command.register({ name: 'tracker-reset', description: 'Reset the work-tracker counters' })
     await $.command.register({ name: 'band', description: 'Show or hide the work-tracker band (terminal: ctrl+x b)' })
     await $.command.register({ name: 'board', description: 'Open the work board: tasks, errors, tokens and git' })
     await $.command.register({ name: 'fix-errors', description: 'Send the open errors of the work tracker to Claude to resolve' })
-    await $.command.register({ name: 'autofix', description: 'Auto-fix open errors when a task ends: all, checks or off' })
+    await $.command.register({ name: 'autofix', description: 'Auto-fix open errors when the work ends, in one batch: all, checks or off' })
     await $.tool
       .register({
         name: 'resolve_error',
@@ -878,7 +1101,7 @@ export const register: Register = on => {
     const cur = await read($, autoFix).catch(() => 'all' as AutoFix)
     const mode: AutoFix = arg === 'all' || arg === 'checks' || arg === 'off' ? arg : AUTO_NEXT[cur]
     await update($, autoFix, () => mode)
-    await update($, autoRuns, () => 0).catch(() => undefined)
+    // The mode alone changes: the one batch of a request is freed by the next request, not by this command.
     const muted = await read($, isMuted).catch(() => false)
     return {
       text: `${AUTO_LABEL[mode]}. all = every open error, checks = failed test / typecheck / lint runs only.${muted ? ' WORK_TRACKER_PROMPTS is off: nothing is sent by itself.' : ''}`,
@@ -898,13 +1121,36 @@ export const register: Register = on => {
     await update($, checkpoints, () => []).catch(() => undefined)
     await update($, openError, () => null).catch(() => undefined)
     await update($, autoRuns, () => 0).catch(() => undefined)
+    await update($, agentsBusy, () => []).catch(() => undefined)
+    await update($, flowsOpen, () => []).catch(() => undefined)
+    await update($, batch, () => NO_BATCH).catch(() => undefined)
     await update($, selected, () => null).catch(() => undefined)
     await update($, isHidden, () => false).catch(() => undefined)
     return { text: 'Work tracker counters reset.' }
   })
 
   on('prompt.submit', async ($, e, next) => {
-    if (e.origin?.kind !== 'plugin') await update($, autoRuns, () => 0)
+    const kind: string | undefined = e.origin?.kind
+    // One of the tracker's own commands (`/autofix`, `/board`) is no request: it frees no batch and keeps what waits.
+    const isOwnCommand = e.command !== undefined && OWN_COMMANDS.has(e.command.name)
+    if (isOwnCommand) {
+      // Nothing to reset.
+    } else if (kind === undefined || PERSON_ORIGINS.has(kind)) {
+      // A request of a person: a new round. Its one batch is free again, and nothing is due before its work ends.
+      await update($, autoRuns, () => 0)
+      // Typed over a running turn (the engine gives that turn's id): the round starts, and the lines that turn
+      // has written of its task list are still its work.
+      const isOverTurn = typeof e.turnId === 'string' && e.turnId !== ''
+      await update($, batch, b => (isOverTurn ? { ...NO_BATCH, isPlanLive: b.isPlanLive, planKeys: b.planKeys, planAt: b.planAt } : NO_BATCH)).catch(() => undefined)
+    } else if (kind === 'task-notification') {
+      // The end of background work: a workflow it names holds the batch no longer.
+      const ended = endedTasks(e.text)
+      if (ended.size > 0) {
+        await update($, flowsOpen, cur =>
+          cur.some(x => ended.has(x.id) || (x.taskId !== null && ended.has(x.taskId))) ? cur.filter(x => !ended.has(x.id) && !(x.taskId !== null && ended.has(x.taskId))) : cur,
+        ).catch(() => undefined)
+      }
+    }
     return next(e)
   }).catch(($, e, next) => {
     // The tracker only watches: its own failure is noted and the prompt goes on as if it were not here.
@@ -924,6 +1170,21 @@ export const register: Register = on => {
         turnTools: 0,
         turnErrors: 0,
       }))
+      // A main turn runs: nothing is due until it ends. Without this an idle heard while a stopped turn is
+      // still being closed could send the batch that an earlier turn left waiting.
+      await update($, batch, b => (b.isDue ? { ...b, isDue: false } : b)).catch(() => undefined)
+    } else {
+      // An agent's turn: while one runs, the work is not at rest.
+      const id: string = e.agentId
+      const at = await $.clock.now().catch(() => 0)
+      await update($, agentsBusy, cur => {
+        const all: Running[] = [...cur.filter(x => x.id !== id), { id, taskId: null, isListed: false, at }]
+        if (all.length <= MAX_RUNNING) return all
+        // Over the cap the oldest entry of a heard turn goes, never one known from the engine's list: that one
+        // would be noted again at the next look with a new time, and its hold would not run out.
+        const drop = all.findIndex(x => !x.isListed && x.id !== id)
+        return drop === -1 ? all : all.filter((_, k) => k !== drop)
+      }).catch(() => undefined)
     }
     return next(e)
   })
@@ -933,7 +1194,9 @@ export const register: Register = on => {
     const toolName: string = e.tool
     if (toolName === RESOLVE_TOOL || toolName === 'resolve_error') {
       const message = await resolveByClaude($, e as unknown as Record<string, unknown>).catch(() => 'Not closed: the work tracker could not write its list.')
-      return { result: { message } }
+      // A plain text, as the engine's output shape for a registered tool asks (text, blocks or nothing): an object
+      // is refused, and the model then reads an error although the list was changed.
+      return { result: message }
     }
     const taskId = await read($, currentTask).catch(() => null)
     const { summary, paths } = describeCall(e)
@@ -965,9 +1228,48 @@ export const register: Register = on => {
     const denied = typeof r.deny === 'string'
     const output = typeof r.text === 'string' ? r.text : ''
     // A call of the task list itself: number its lines and stamp the clock on the one that moved.
-    if (!denied && r.isError !== true && e.agentId === undefined) {
+    // The main loop's calls, and a line an agent moves: a sub-agent or a teammate ticks off lines of the session's
+    // list, and a line that stayed open here would hold the batch although it is done. An agent's own list
+    // (TodoWrite) and the lines an agent adds are not the plan of this request.
+    const isMainCall = e.agentId === undefined
+    // The engine answers an update it did not apply with `success: false`, and that is no error of the call.
+    const isNotApplied = toolName === 'TaskUpdate' && r.result !== null && typeof r.result === 'object' && (r.result as { success?: unknown }).success === false
+    if (!denied && r.isError !== true && !isNotApplied && (isMainCall || toolName === 'TaskUpdate')) {
       const change = planChange(toolName, e as unknown as Record<string, unknown>, r.result, startedAt)
-      if (change !== null) await update($, checkpoints, change).catch(() => undefined)
+      if (change !== null) {
+        await update($, checkpoints, change).catch(() => undefined)
+        // The list is kept for this request: its open lines now count as work not done. A list that is sent
+        // whole counts whole. Of a list kept line by line only the lines written now count: an open line that an
+        // older request left there is not work of this one.
+        // A line with no id cannot be told from an old one, and holds nothing.
+        const isByLine = toolName === 'TaskCreate' || toolName === 'TaskUpdate'
+        const lineKey = planLine(toolName, e as unknown as Record<string, unknown>, r.result)
+        await update($, batch, b => {
+          const at = { ...b, planAt: startedAt }
+          if (!isMainCall) return at
+          if (!isByLine) return { ...at, isPlanLive: true }
+          return lineKey === null || b.planKeys.includes(lineKey) ? at : { ...at, planKeys: [...b.planKeys, lineKey].slice(-MAX_CHECKPOINTS) }
+        }).catch(() => undefined)
+      }
+    }
+    if (!denied && r.isError !== true) {
+      if (toolName === 'Workflow') {
+        // A workflow runs behind the turn that started it; its end comes as a task notification. Only a real
+        // launch counts: a script that was not started has `error` in its result (the engine's type says so,
+        // with or without a task id; the real answer was not seen), and nothing would ever report its end.
+        const res = r.result as { status?: unknown; taskId?: unknown; error?: unknown } | null | undefined
+        // The id as the result gives it, whatever characters it has; the text is the older source.
+        const named = (res !== null && typeof res === 'object' && typeof res.taskId === 'string' && res.taskId !== '' ? res.taskId : null) ?? /Task ID:\s*([A-Za-z0-9_-]+)/.exec(output)?.[1] ?? null
+        const isLaunch = named !== null && !(res !== null && typeof res === 'object' && typeof res.error === 'string')
+        if (isLaunch) {
+          const flow: Running = { id: e.tool_use_id, taskId: named, isListed: false, at: startedAt }
+          await update($, flowsOpen, cur => [...cur.filter(x => x.id !== flow.id), flow].slice(-MAX_RUNNING)).catch(() => undefined)
+        }
+      } else if (toolName === 'TaskStop') {
+        const a = e as unknown as Record<string, unknown>
+        const stopped = typeof a.task_id === 'string' ? a.task_id : typeof a.shell_id === 'string' ? a.shell_id : ''
+        if (stopped !== '') await update($, flowsOpen, cur => (cur.some(x => x.taskId === stopped) ? cur.filter(x => x.taskId !== stopped) : cur)).catch(() => undefined)
+      }
     }
     // A call the engine refused or stopped did not fail. It is shown as denied in the task's steps, like a
     // hook's deny, and is no error: the tracker must not ask Claude to run a refused command again.
@@ -1019,7 +1321,12 @@ export const register: Register = on => {
       // The same call failing again replaces its older entry: one row per cause.
       await update($, errors, cur => {
         const old = cur.find(x => isLive(x) && x.key === key)
-        return [...cur.filter(x => x !== old), { ...item, fixAttempts: old?.fixAttempts ?? 0 }].slice(-MAX_ERRORS)
+        const all = [...cur.filter(x => x !== old), { ...item, fixAttempts: old?.fixAttempts ?? 0 }]
+        // Over the cap the oldest closed rows go first (a failed look-up is a closed row). An open error now
+        // waits for the end of the whole request, and many look-ups in between must not push it off the list.
+        let over = all.length - MAX_ERRORS
+        const kept = over > 0 ? all.filter(x => isLive(x) || over-- <= 0) : all
+        return kept.slice(-MAX_ERRORS)
       }).catch(() => undefined)
     } else if (!notRun) {
       // The same command, check or file passing later is the fix. The key of a check is the check the command
@@ -1053,6 +1360,11 @@ export const register: Register = on => {
     const r = await next(e)
     const u = e.usage
     const isMain = e.agentId === undefined
+    if (e.agentId !== undefined) {
+      // First, before anything that could fail: this agent's turn is over, it holds the batch no longer.
+      const id: string = e.agentId
+      await update($, agentsBusy, cur => (cur.some(x => x.id === id) ? cur.filter(x => x.id !== id) : cur)).catch(() => undefined)
+    }
     const failed = e.reason === 'error' || e.reason === 'refusal'
     const status: TaskStatus = e.isAborted ? 'aborted' : failed ? 'failed' : 'done'
     const taskId = isMain ? e.turnId : await read($, currentTask)
@@ -1096,30 +1408,27 @@ export const register: Register = on => {
       await refreshUsage($).catch(() => undefined)
       void refreshRepos($, false).catch(() => undefined)
       if (failed) $.ui.toast(`✗ Task failed (${e.reason})`)
-      // Auto-resolve: what is still open when the task ends goes back to Claude.
-      const mode = await read($, autoFix).catch(() => 'off' as AutoFix)
-      const runs = await read($, autoRuns).catch(() => MAX_AUTO_RUNS)
-      // Nobody at a screen (no surface) or the switch off: nothing is sent and nothing is marked as sent.
-      // The errors stay open on the board, and resolve_error still closes them.
+      // What is still open goes back to Claude in one batch, and only once the work is at rest: not
+      // while an agent or a workflow runs behind this turn, and not while the task list has open lines.
       const why = await whyNoPrompt($)
       if ((why === 'env') !== (await read($, isMuted).catch(() => false))) await update($, isMuted, () => why === 'env').catch(() => undefined)
-      if (mode !== 'off' && why === null && !e.isAborted && e.reason !== 'refusal') {
-        // First close the loop on what was already sent: still failing after its last send, it waits for you.
-        const stuck = await settleSent($).catch(() => 0)
-        if (stuck > 0) $.ui.toast(`Auto-fix: ${stuck} error${stuck === 1 ? '' : 's'} still failing after the fix, left for you (see /board)`)
-        const sent = await readSent($)
-        const due = (await read($, errors)).filter(
-          x => x.status === 'open' && attemptsOf(x, sent) < MAX_FIX_ATTEMPTS[x.kind] && (mode === 'all' || x.isCheck),
-        )
-        if (due.length > 0 && runs < MAX_AUTO_RUNS) {
-          await update($, autoRuns, n => n + 1).catch(() => undefined)
-          const n = await sendFix($, due.map(x => x.id), null).catch(() => 0)
-          if (n > 0) $.ui.toast(`Auto-fix: sent ${n} open error${n === 1 ? '' : 's'} to Claude`)
-        } else if (due.length > 0) {
-          $.ui.toast(`Auto-fix paused after ${MAX_AUTO_RUNS} runs: ${due.length} error(s) still open, see /board`)
-        }
-      }
+      // A stopped or refused turn sends nothing, and drops a batch that was waiting.
+      const isOrdinary = !e.isAborted && e.reason !== 'refusal'
+      await update($, batch, b => (b.isDue === isOrdinary && (isOrdinary || b.hold === null) ? b : { ...b, isDue: isOrdinary, hold: isOrdinary ? b.hold : null })).catch(() => undefined)
+      // An engine that reports its state says `idle` after this turn, and the batch goes out then (the
+      // hook on session.state). One that never reported it, or already said idle, is asked here.
+      const state = await read($, engineState).catch(() => null)
+      if (isOrdinary && (state === null || state === 'idle')) await sendBatch($).catch(() => undefined)
     }
+    return r
+  })
+
+  // The engine says what the session is doing. `idle` is the moment the work has ended: no turn runs and
+  // no background agent. A batch that is due goes out then, if nothing the tracker knows of still runs.
+  on('session.state', async ($, e, next) => {
+    const r = await next(e)
+    await update($, engineState, () => e.status).catch(() => undefined)
+    if (e.status === 'idle') await sendBatch($).catch(() => undefined)
     return r
   })
 
@@ -1145,6 +1454,7 @@ export const register: Register = on => {
     const newestErr = (openErrs.length > 0 ? openErrs : stuckErrs).slice(-1)[0]
     const mode = await read($, autoFix)
     const muted = await read($, isMuted)
+    const held = (await read($, batch)).hold
     const points = await read($, checkpoints)
     const nowPoint = points.find(c => c.status === 'running')
 
@@ -1224,7 +1534,9 @@ export const register: Register = on => {
               </Text>
             </Button>
             <Button key="fix-all" label="Fix" plain onPress={() => void sendFix($, null, 'Pressed Fix on the work-tracker band')} />
-            <Text size="caption" dimColor>{muted ? 'auto off (env)' : mode === 'off' ? 'auto off' : mode === 'all' ? 'auto' : 'auto: checks'}</Text>
+            <Text size="caption" dimColor>
+              {muted ? 'auto off (env)' : mode === 'off' ? 'auto off' : held !== null ? 'auto: waits for the work' : mode === 'all' ? 'auto' : 'auto: checks'}
+            </Text>
           </Box>
         )
       ),
@@ -1330,6 +1642,8 @@ export const register: Register = on => {
     const openId = await read($, openError)
     const mode = await read($, autoFix)
     const muted = await read($, isMuted)
+    const held = (await read($, batch)).hold
+    const isBatchUsed = (await read($, autoRuns)) >= MAX_AUTO_RUNS
     const points = await read($, checkpoints)
     const pointsDone = points.filter(c => c.status === 'done').length
     const pointNow = points.find(c => c.status === 'running')
@@ -1379,6 +1693,15 @@ export const register: Register = on => {
           <Button key="err-auto" label={AUTO_LABEL[mode]} plain dimColor onPress={() => update($, autoFix, m => AUTO_NEXT[m])} />
         </Box>
         {muted ? <Text size="caption" dimColor>WORK_TRACKER_PROMPTS is off: nothing is sent by itself. Fix still sends.</Text> : null}
+        {!muted && mode !== 'off' && openErrs.some(x => x.status === 'open') ? (
+          <Text size="caption" dimColor>
+            {held !== null
+              ? `Sent in one batch when the work ends. Waiting: ${HOLD_LABEL[held]}.`
+              : isBatchUsed
+                ? 'The batch of this request was sent. What is open waits for the end of your next request. Fix still sends.'
+                : 'Sent in one batch when the work ends.'}
+          </Text>
+        ) : null}
         {[...openErrs, ...closedErrs].map(x => {
           const isOpen = isLive(x)
           const isStuck = x.status === 'stuck'

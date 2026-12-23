@@ -1,8 +1,11 @@
 {
   "name": "work-tracker",
-  "version": "0.4.3",
-  "description": "Status band: branch, tokens, context, cost, current task, task done/failed, test pass/fail, errors detected, auto-fixed and closed by themselves",
+  "version": "0.5.0",
+  "description": "Status band: branch, tokens, context, cost, current task, task done/failed, test pass/fail, errors detected, sent back in one batch when the work ends, and closed by themselves",
   "types": "./types/index.d.ts",
+  "engines": {
+    "claude-code": ">=2.1.333"
+  },
   "author": {
     "name": "Arnfar"
   },

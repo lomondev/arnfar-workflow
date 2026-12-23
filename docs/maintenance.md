@@ -573,3 +573,117 @@ As `bash tools/check-plugin.sh` prints them after the review round (`OK: plugin 
 - `skills/agent-workflow/references/pipeline.md is 6474 of 6800 bytes (95.2%): shorten it or split the file` (the line on `integrate:` in its section 4)
 
 Sections 0 to 3 of `skills/agent-workflow/SKILL.md` got no text in this release: the session-start rule is at 98.3 percent of its limit, which is why the work board has a skill and a hook of its own.
+
+### 2026-12-23 release 0.17.1 (work-tracker 0.5.0)
+
+Source: the owner's request that the `work-tracker` mod stop sending each error into the session while the work runs, which made the session loop, and instead collect the errors and send them once when the work is done. Only `mods/work-tracker` changed, with the lines about it in `CHANGELOG.md`, `README.md`, `SECURITY.md` and `docs/operating-guide.md`. No skill, hook, agent or tool of the plugin changed; the three manifests go from 0.17.0 to 0.17.1 because every release has a number of its own. A PATCH release: no new skill, agent, handoff file or plan field.
+
+What the record of the session that asked showed: 18 prompts of the tracker against 25 of the person and 9 task notifications. In 0.4.3 the open errors went out at the end of every main turn, up to 3 times in a row, and every prompt that was not a plugin's set that count back to zero, a task notification included.
+
+What changed is in `CHANGELOG.md` and in `mods/work-tracker/README.md`, "When the work has ended". `mods/work-tracker/PROMPT.md` has the section "One batch when the work has ended (0.5.0)" for a rebuild.
+
+#### Measured on the engine before the design
+
+Two headless sessions on Claude Code 2.1.355 with a mod that only writes the engine's events to a file, one with a background agent and one with a workflow:
+
+- `session.state` said `busy` before the first prompt and `idle` only after the last main turn. It stayed `busy` while the background agent or the workflow ran. At the end of a main turn the engine still said `busy`.
+- A background agent's report came in as a prompt of kind `peer`; a workflow's end as kind `task-notification` with the task id and the id of the call that started it.
+- The turns of a workflow's agents were heard. The engine's agent list showed the background agent and not the workflow's agents.
+
+Read from the record of one long desktop session, not measured in a run of its own: all 111 task notifications carry the task id, the call id and the status before the summary.
+
+#### The mod itself on the engine
+
+Three headless sessions on 2.1.355, after the fixes, with a copy of the mod changed in two ways only: the test for a screen answers that one is there, and each decision of the sender is written to a file.
+
+- A failed command, then a background agent that sleeps 8 seconds: the first main turn ended with no look (the engine said `busy`); the agent's report came as a prompt of kind `peer`; after the turn it started the engine said `idle`, and the one look sent one batch with the 1 error.
+- A failed command, then a workflow with one agent that sleeps 8 seconds: the same, with the end of the workflow as a prompt of kind `task-notification`. One batch with the 1 error, after `idle`.
+- Two failed commands and nothing behind the turn: one batch with the 2 errors, after `idle`.
+
+The session with the workflow was run again after the fixes of the third review round and again each time the reading of a notification was written anew (twice), with the count of open workflows written out: the real task notification (one block: task id, call id, output file, status, summary, result, diagnostics, usage) named 2 ids, the one open workflow was ended by it, and one batch with the 1 error went out after `idle`.
+
+A `claude -p` process ends when the session is idle, so the fix turn that the batch starts did not run in any of these: that a second batch is not sent after it rests on the tests.
+
+#### The review round
+
+Six agents in one run, read-only on the repo, each with its own copy of the mod: three reviewers (the state machine, the engine's API, the tests by breaking the module one behaviour at a time) and one verifier for each. The third tried 109 one-line breaks of the module: 62 failed a test, 47 did not. What was found, and what was done:
+
+| Found | Done |
+| --- | --- |
+| With a task list kept line by line (`TaskCreate`), one line an older request left open held the batch of every later request that touched the list | Only the lines written for this request count (`batch.planKeys`); a list that is sent whole counts whole; a line with no id holds nothing |
+| A batch left waiting could go out after a stopped turn, when the engine's `idle` was handled before the end of that turn | Nothing is due while a main turn runs: main `turn.start` clears `isDue` |
+| A `Workflow` call that launched nothing and is no error held the batch for three hours | A flow is opened only for a launch: a task id, and no `error` in the result (the engine's type of the result has `error` for a script that failed its syntax check). The real answer of such a call was not seen |
+| An agent whose end was not heard outranked the engine's own list; an agent the list gives as running for ever had no time bound | The list is read first: ended agents are dropped, agents at work are noted with the time, so the three hours cover them. The end of an agent's turn is handled first in the handler |
+| A message of a person through a channel (kind `channel`) started no round | `channel` starts a round |
+| The toast that errors wait for the next request came at every later turn of the round | Once for a request |
+| `/autofix` freed a second batch for the same request | It changes the mode only |
+| An id written in the text of a workflow's report ended another workflow | Ids and status are read from the head of a notification block only |
+| The mod hooks events by name that came with Claude Code 2.1.333, and the manifest did not say so (true before this change too) | `engines` in `plugin.json` |
+| 47 breaks no test noticed; one older test (`quiet.test.tsx`, the surface is read at each send) had lost its force | 34 tests added (`batch-more.test.tsx` 32, `batch.test.tsx` 2) and two assertions tightened (the count of errors left out, the three-hour limit from both sides); the older test repaired |
+
+#### The second review round, on the fixes
+
+Two agents, read-only, each with its own copy: one on the state machine after the fixes, one on whether tests and documents tell the truth (27 one-line reverts of the nine fixes: 20 failed a test, 7 did not).
+
+| Found | Done |
+| --- | --- |
+| A line of the task list that a sub-agent or a teammate ticks off stayed open in the tracker's copy and held the batch with no end (major) | A `TaskUpdate` of an agent is applied; a line holds for three hours after the last write of the list at most |
+| The engine's list could end the entry of an agent woken again under the same id while the list was read | The list ends no entry newer than its own reading |
+| With more agents listed at work than the tracker notes (60), the oldest was cut and noted again with a new time, so the hold never ran out | New sightings go only into the room left |
+| A report that quotes a whole notification of another run ended that run | Only a notification that opens at the top of the text counts |
+| A typed `/autofix` could free a second batch, if the engine raises a prompt with `command` set for it (read from the types, not seen) | A submission that runs one of the tracker's own commands starts no round |
+| 7 reverts no test noticed; the stubs of the Workflow answer did not have the shape the types give; three sentences in the documents were wrong | 19 tests in `batch-edge.test.tsx` with the typed shape; the sentences corrected |
+
+Found by use, in the session that made the change:
+
+- `resolve_error` answered with an object. Claude Code 2.1.355 refuses that as the result of a registered tool: the list was changed and Claude read a tool error. It answers with a plain text now.
+- A failed command that only named a check (the words `bun test` in a here-document it wrote) was listed as a failed check, which `fixed` could not close and no run of a check could either. A first fix let `fixed` close a row whose key is the command's own text; the third review showed that a check which ran behind a launcher the tracker does not know has such a key too, so that fix was taken back. `fixed` is refused for every failed check as in 0.4.3, and the refusal now says that a row whose line ran no check is closed with `not_relevant`.
+
+#### The third review round, before the release
+
+Three reviewers on the final change (the fixes of round two, whole sessions against 0.4.3, the documents), each finding tried again by a second agent. 14 findings, all confirmed; 2 rated major by the second agent.
+
+| Found | Fix |
+|---|---|
+| Major: the error list is cut to its newest 60 rows whatever their state, and every failed look-up adds a closed row. An open error now waits for the end of the whole request, so 60 failed look-ups of a workflow's agents pushed it off: never sent, not on the board | Over the cap, closed rows go first |
+| Major: the fix found by use (above) let `fixed` close a check that ran: `pnpm --filter web exec tsc --noEmit`, `.venv/bin/python -m pytest`, `docker compose exec api pytest`, a here-document fed to `bash` | Taken back; `not_relevant` is the way out for a row that ran no check |
+| A prompt typed over a running turn dropped the hold of the lines that turn had written | The round starts, the lines written so far are carried over |
+| A `TaskUpdate` the engine answered with `success: false` was applied | Not applied |
+| A stray tag in the text of a task notification shifted the count for every block after it: a real notification dropped, or a quoted one counted | A block is taken by its place and its first field, not by counting |
+| An agent's `turn.start` still cut the oldest entry of the agent list at the cap, so a listed entry got a new time | The oldest heard entry goes, never a listed one |
+| Documents: `/tracker-reset` empties the error list and frees a batch, and nothing said so; a batch dropped by a stopped turn goes out with a later turn of the same request; two comments | Corrected |
+
+Not changed, written down as limits: a command started in the background holds nothing (holding on a dev server that never reports would be worse); on an engine that has not said its state, a request typed over a running turn gets its batch at the end of that turn and the errors of the typed request wait (an engine in the manifest's range says its state).
+
+17 tests for these in `batch-edge.test.tsx` (the two tests of the fix that was taken back are gone); 10 one-line breaks of the fixes each fail a test.
+
+#### Two last checks, on the fixes of the third round
+
+First two agents: one tried to break the six fixes, one held the documents to the code. Five of the six fixes held. The reading of a task notification did not: as the third round left it, two notifications quoted one after the other in a result counted as the engine's, text between two notifications dropped the second, and a notification with no status (the engine's shapes for a resumed task and for a monitor's event) ended the task it named. It was written anew, and one more agent tried that version: a tag named in a summary, or in what the engine writes after the result, hid or ended other runs; a status spelled another way (`in-progress`, `queued`) counted as an end and one with a space as no status; a prompt of thousands of notifications took time by the square of their number; a task id with a dot was cut. That agent found no text for which a notification fails to end its own task.
+
+The reading as released: one pass over the tags by the part of a block they stand in (head, summary, result, what the engine writes after it), ids and status from the head alone, and a block ends a task only when its head has a status that is not a word for a task that still runs. 28 tests for it; 16 one-line breaks of it each fail a test. Left, and in the README: a result that names `<result>` alone, with no end, hides the notifications after it in the same prompt; one that names `</result>` alone and then quotes two notifications lets the second count. Three sentences of the documents were corrected (two in `PROMPT.md` that still gave the older rules, one on a command in the background).
+
+Kept as it was, on purpose: `/tracker-reset` forgets the agents and workflows the tracker counted as running. The reviewer saw that as a way to send a batch while work runs; it is the one way out of a hold that is wrong, and an agent the engine still lists as at work is noted again at the next look.
+
+#### Checks
+
+- `claude plugin test mods/work-tracker` on Claude Code 2.1.355: 156 pass, 0 fail (37 older, 119 new; `batch-edge.test.tsx` has 62).
+- `claude plugin validate mods/work-tracker`: passed, no type error.
+- `resolve_error` in a real headless session on 2.1.355, before and after its fix: the object answer is refused (`a result that does not match its output shape`), the text answer is read by the model. Found when the tool failed in the session that made this change, after 133 calls in the same session that had worked; why those worked was not found.
+- After the fixes, 115 one-line breaks of the new behaviour on a scratch copy (59 after the first round, 21 after the second, 10 after the third, 9 and 16 after the two last checks; 12 of them were of readings of a notification that were then written anew): 114 fail at least one test. The one that fails none removes the cap on the tracker's list of agents, which changes no answer.
+- `bash tools/check-plugin.sh`: `OK: plugin checks passed (43 skills)`. `bash tools/build-hosts.sh --check`: up to date.
+
+#### Not run, and so not shown to work
+
+- The mod as released in a session with a screen (terminal or desktop app): the three sessions above ran a copy with the test for a screen taken out, in `claude -p`. That `idle` is raised with a screen after each turn with nothing behind it is read from the engine's types. The fix turn after a batch, on the real engine.
+- A `Workflow` call whose script does not parse, a remote launch, a teammate in a pane of its own, a channel message, a typed slash command of the tracker: each rests on the engine's types and a stub.
+- A build older than 2.1.333 with the `engines` range.
+- Anything on Linux beyond what `tools/health-check.sh` runs in CI.
+
+#### For the owner to decide
+
+- **A request that ends with a line of its task list open.** No batch goes out until the list is done, a turn ends more than three hours after its last write, or the next request leaves the list unwritten; `Fix` sends at any time. The other choice is to let the list hold nothing, which sends a batch while Claude is between two steps of one request.
+- **Three hours.** The longest any hold lasts (`HOLD_MAX_MS`). Shorter sends sooner after an end that was not heard, and sooner into work that really takes that long.
+- **`/tracker-reset` during running work.** Kept as the way out (above). Keeping the two lists on reset would make a wrong hold last its three hours. It also empties the error list; a reset that keeps the open errors is the other choice.
+- **A command in the background.** Holds nothing today. The other choice is to hold on it with a short bound, which delays the batch behind every dev server.
+- **An installed copy.** A session runs the copy that is installed. A copy of the mod older than 0.5.0 keeps the old behaviour, and the answer of `resolve_error` that 2.1.355 refuses, until it is updated and the session reloaded.
