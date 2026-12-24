@@ -157,6 +157,43 @@ export type RepoInfo = {
   checkedAt: number
 }
 
+/** One repo of the project map: what it holds, and whether the map still matches its working tree. */
+export type MapRepo = {
+  role: string
+  /** Relative to the workspace root, `.` for the root itself. */
+  path: string
+  areas: number
+  files: number
+  tokens: number
+  /** null when it cannot be tested from here: not a git repo, or git gave no answer. */
+  isFresh: boolean | null
+}
+
+/** One area of the map: a folder with a note of its own. */
+export type MapArea = { role: string; path: string; files: number; tokens: number }
+
+/**
+ * The project map of the workspace (an Obsidian vault in `docs/map`, written by `project-map.mjs`
+ * of arnfar-workflow), as the board shows it. The mod only reads `map.json`; it never writes the map.
+ */
+export type MapInfo = {
+  /** none: no `map.json` was found. bad: one was found and is not a map this mod can read. */
+  status: 'none' | 'ready' | 'bad'
+  /** The folder that holds the vault, absolute; '' when there is none. */
+  dir: string
+  areas: number
+  files: number
+  /** Estimated tokens of the mapped source, and of `MAP.md`, the one file an agent reads first. */
+  tokens: number
+  indexTokens: number
+  repos: MapRepo[]
+  /** Repos of `map.json` that are not in `repos`: past the number read, or with a path that is not inside the workspace. */
+  skipped: number
+  /** The largest areas, largest first. */
+  top: MapArea[]
+  checkedAt: number
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'work-tracker': {
@@ -181,6 +218,9 @@ declare module 'claude-code' {
       /** What `session.state` said last, set to idle at each load of the mod; null while the engine has not said. */
       engineState: 'busy' | 'waiting' | 'idle' | null
       batch: Batch
+      /** The project map as last read: at session start, at the end of a main turn, on `/board` and on Refresh. */
+      projectMap: Shaped<MapInfo>
+      isMapBusy: boolean
     }
   }
 }

@@ -25,6 +25,7 @@ So write a decision of the user into its file in the turn it is made, before any
 
 ## 2. Keep the main chat small
 
+- **A project map is read first.** When `<workspace>/docs/map/MAP.md` exists, read it before a lookup over many files and before you launch a search agent, and give the agent its path: skill `project-map`, section 3 (when the map is stale, and what it cannot tell). No map: go on as below; a first build is the person's choice.
 - **A wide lookup goes to a search agent.** "Where is X handled", "who calls Y", "which screens use this hook": when the answer needs more than about five files read, or you need a list of places and not the code, launch the host's read-only search agent (the tool mapping of your host; `models.md` section 2, last row: `haiku` or `sonnet`) and ask for `file:line` with one line each, at most 30 lines, no file contents. Several independent lookups go out in one message. A file or symbol you can already name is read here: a launch costs more than one read.
 - **Check what a lookup returns before you plan on it.** A search agent reads excerpts. Open the lines it names for anything a task's `touch:`, `reuse:` or `files:` line will state as a fact.
 - **Do not read what a sub-agent will read.** Skills go into a task as paths, review checklists as commands (`review-standards` speed rule 2), the reviewer's instructions as the `Review mode:` line. Reading them here first puts the same text in two contexts.

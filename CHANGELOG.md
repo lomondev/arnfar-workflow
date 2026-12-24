@@ -2,6 +2,26 @@
 
 What changed for a user of the plugin, newest first. A version is the `version` of the three manifests. While the version is 0.x, a MINOR release may change handoff file formats or plan fields and a PATCH release holds fixes only (`CONTRIBUTING.md`). The cause and the check of each fix are in `docs/maintenance.md`. This file starts at 0.10.0; earlier releases are in the git history only.
 
+## 0.20.0 (2026-12-24)
+
+A map of the project as an Obsidian vault, so that a session reads one short index before it opens files, and a person sees the same map as a graph. No handoff file format and no plan field changed.
+
+### Added
+
+- `tools/project-map.mjs build <workspace>`: writes `docs/map/`, an Obsidian vault. `MAP.md` is the index: every area of every repo on one line with its files, its estimated tokens and what it holds. Each area (a folder; each child of `features`, `modules`, `skills` and the like, and any folder split when it holds more than 40 files) has a note with its files, their line counts, the names they declare (exports, routes, tables, headings) and links to the areas it uses and is used by, read from import lines (TypeScript and JavaScript with `tsconfig.json` paths, Go, Rust, Python) and from paths written in docs and scripts. The repos are the roles of `repos:` in `AGENTS.md`. The same files give the same notes, a build writes only the notes that changed, and it removes only notes it wrote itself: your own notes in the vault stay. It writes through no link and replaces no file it did not write (exit 1, nothing written), and it prints each role it leaves out, with the reason. Node 18 or later, or Bun; no dependency, no network.
+- `tools/project-map.mjs check <workspace>`: exit 0 when the map matches the files, 3 when it is stale, 4 when there is none. It compares the git index, the uncommitted diff and the names of untracked files of each repo with what the map was built from.
+- Skill `project-map`: when to build (the first build in a workspace only on your request or after one question; a refresh without asking), how to read the map (the index, then one to three notes, then the files), what it cannot tell, and how to open it in Obsidian. Whether `docs/map` is committed or ignored stays your choice.
+- `context.md` section 2: when `docs/map/MAP.md` exists, the main session reads it before a lookup over many files and gives its path to a search agent.
+- work-tracker 0.6.0: the board has a box under Git for the project map: areas and files, the size of the index against the source, one line per repo with fresh or `changed since the map`, the six largest areas, `Build map` or `Rebuild map` (fills the prompt box, sends nothing) and `Open in Obsidian`. It reads `docs/map/map.json` and never writes the map. `SECURITY.md` says what it runs for this.
+
+### Limits
+
+- Not measured: what the map saves in a real feature run. For this repository the index is about 3,600 estimated tokens for about 800,000 of source; that is the size of two files, not a saving.
+- The tool runs git in the folders `AGENTS.md` names, and the mod in the folders `map.json` names. A review before release showed that a folder of a cloned repo, laid out as a bare repository, could have git start a command that way; both now tell git not to take such a folder for a repository (`safe.bareRepository=explicit`, git 2.38 or later) and to start no file-system monitor, and leave out a folder that a link takes out of the workspace. Other settings of a repository's own config are not switched off (`SECURITY.md`).
+- Names are read with patterns, not with a parser, and a link says nothing about a call between repos over HTTP or a queue. The skill says to open the lines before a fact is stated from the map.
+- `check` does not see a change inside a file git does not track yet.
+- Not run: a session that reads the map before a lookup, the skill in Codex or Cursor, the Map box on a screen, and `Open in Obsidian` on a real machine (`docs/hosts.md`, Release 0.20.0).
+
 ## 0.18.0 (2026-12-24)
 
 The plugin read against the Claude Code best-practices page and the sub-agent, skill and hook references (`docs/maintenance.md`, release 0.18.0, has what was compared and what was left as it is). Three things changed: who reviews, what the main chat carries, and what a context summary keeps. No handoff file format and no plan field changed.

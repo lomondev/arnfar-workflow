@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, HookFailure, Register } from 'claude-code'
 
-import type { AutoFix, Batch, BranchInfo, Checkpoint, ErrorItem, ErrorKind, Hold, Pr, RepoInfo, Running, Stats, Step, Task, TaskStatus } from '../types'
+import type { AutoFix, Batch, BranchInfo, Checkpoint, ErrorItem, ErrorKind, Hold, MapArea, MapInfo, MapRepo, Pr, RepoInfo, Running, Stats, Step, Task, TaskStatus } from '../types'
 
 const EMPTY: Stats = {
   branch: null,
@@ -86,6 +86,25 @@ const flowsOpen = atom({ plugin: 'work-tracker', key: 'flowsOpen' } as const, []
 const engineState = atom({ plugin: 'work-tracker', key: 'engineState' } as const, null as 'busy' | 'waiting' | 'idle' | null)
 const batch = atom({ plugin: 'work-tracker', key: 'batch' } as const, NO_BATCH)
 const MAX_RUNNING = 60
+
+// The project map: an Obsidian vault that `project-map.mjs` of arnfar-workflow writes into the workspace.
+// The mod reads its `map.json` and tests whether it still matches the working tree. It never writes the map.
+const MAP_DIR = 'docs/map'
+const MAP_VERSION = 1
+const MAX_MAP_REPOS = 8
+const MAX_MAP_TOP = 6
+const NO_MAP: MapInfo = { status: 'none', dir: '', areas: 0, files: 0, tokens: 0, indexTokens: 0, repos: [], skipped: 0, top: [], checkedAt: 0 }
+// The freshness test of a git repo, the very line `project-map.mjs` hashes with: keep the two equal.
+// `$1` is the folder left out (the vault itself, when it lies inside the repo) and `$2` the workspace.
+// Both are passed as arguments and stand in double quotes, so a value read from map.json is never read
+// as shell text. The folder it runs in is named by map.json, a file of the repo, so the line guards
+// itself: it leaves (exit 9) when that folder, with links followed, lies outside the workspace or is no
+// work tree, and it tells git not to take a plain folder for a bare repository and to start no
+// file-system monitor (the config of such a folder could name a command).
+const MAP_FINGERPRINT_SH =
+  'r=$(cd "$2" && pwd -P) || exit 9; case "$(pwd -P)/" in "$r"/*) ;; *) exit 9 ;; esac; export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false; git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 9; { git ls-files -s -- . ":(exclude)$1"; echo ---; git diff --no-ext-diff --no-textconv -- . ":(exclude)$1"; echo ---; git ls-files -o --exclude-standard -- . ":(exclude)$1"; } | git hash-object --stdin'
+const projectMap = atom({ plugin: 'work-tracker', key: 'projectMap' } as const, NO_MAP, { shape: 'map-1' })
+const isMapBusy = atom({ plugin: 'work-tracker', key: 'isMapBusy' } as const, false)
 
 const AUTO_LABEL: Record<AutoFix, string> = { all: 'Auto-fix: all', checks: 'Auto-fix: checks', off: 'Auto-fix: off' }
 const AUTO_NEXT: Record<AutoFix, AutoFix> = { all: 'checks', checks: 'off', off: 'all' }
@@ -1032,6 +1051,131 @@ async function refreshRepos($: EngineInterface, force: boolean): Promise<void> {
   }
 }
 
+const asCount = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? Math.floor(x) : 0)
+
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g
+const hasControl = (s: string): boolean => s.search(CONTROL_CHARS) >= 0
+
+// A path of map.json is used as a folder to run git in: it must stay inside the workspace. This is a test of
+// the text; a link inside the workspace that leads out of it is caught by the line that runs there.
+const isInside = (p: unknown): p is string =>
+  typeof p === 'string' && p !== '' && p.length <= 300 && !p.startsWith('/') && !p.startsWith('~') && !p.split('/').includes('..') && !hasControl(p)
+
+/** map.json as text, read into what the board shows; null when it is not a map this mod knows. */
+function parseMap(text: string): { info: MapInfo; fingerprints: { path: string; exclude: string; fingerprint: string }[] } | null {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (raw === null || typeof raw !== 'object') return null
+  const j = raw as { version?: unknown; totals?: Record<string, unknown>; repos?: unknown }
+  if (j.version !== MAP_VERSION || !Array.isArray(j.repos)) return null
+  const repoList: MapRepo[] = []
+  const fingerprints: { path: string; exclude: string; fingerprint: string }[] = []
+  const areaList: MapArea[] = []
+  for (const item of j.repos.slice(0, MAX_MAP_REPOS) as Record<string, unknown>[]) {
+    if (item === null || typeof item !== 'object' || typeof item.role !== 'string' || !isInside(item.path)) continue
+    const areas = Array.isArray(item.areas) ? (item.areas as Record<string, unknown>[]) : []
+    const role = clip(item.role.replace(CONTROL_CHARS, ''), 40) || 'repo'
+    repoList.push({ role, path: item.path, areas: areas.length, files: asCount(item.files), tokens: asCount(item.tokens), isFresh: null })
+    fingerprints.push({
+      path: item.path,
+      exclude: isInside(item.exclude) ? item.exclude : '.project-map-none',
+      fingerprint: typeof item.fingerprint === 'string' ? item.fingerprint : '',
+    })
+    for (const a of areas) {
+      if (a !== null && typeof a === 'object' && typeof a.path === 'string') {
+        areaList.push({ role, path: clip(a.path === '' ? '(root files)' : a.path.replace(CONTROL_CHARS, ''), 80), files: asCount(a.files), tokens: asCount(a.tokens) })
+      }
+    }
+  }
+  const totals = j.totals !== null && typeof j.totals === 'object' ? j.totals : {}
+  // The totals of the whole map, as the tool wrote them: the repos read here can be fewer than it holds.
+  return {
+    info: {
+      status: 'ready',
+      dir: '',
+      areas: asCount(totals.areas) || areaList.length,
+      files: asCount(totals.files) || repoList.reduce((n, r) => n + r.files, 0),
+      tokens: asCount(totals.tokens) || repoList.reduce((n, r) => n + r.tokens, 0),
+      indexTokens: asCount(totals.indexTokens),
+      repos: repoList,
+      skipped: j.repos.length - repoList.length,
+      top: areaList.sort((a, b) => b.tokens - a.tokens).slice(0, MAX_MAP_TOP),
+      checkedAt: 0,
+    },
+    fingerprints,
+  }
+}
+
+/**
+ * Reads the project map of the workspace, if it has one: `docs/map/map.json` in the session folder,
+ * in its git root, or in the folder above that (a workspace that holds several repos).
+ */
+async function refreshMap($: EngineInterface): Promise<void> {
+  if (await read($, isMapBusy)) return
+  await update($, isMapBusy, () => true)
+  try {
+    const cwd = await $.session.cwd()
+    const top = await git($, cwd, ['rev-parse', '--show-toplevel'])
+    const roots = [cwd, top, top !== null ? dirName(top) : null].filter((x, i, list): x is string => x !== null && x !== '' && list.indexOf(x) === i)
+    let next: MapInfo = NO_MAP
+    for (const root of roots) {
+      const text: unknown = await $.fs.read(`${root}/${MAP_DIR}/map.json`).catch(() => null)
+      if (typeof text !== 'string') continue
+      const dir = `${root}/${MAP_DIR}`
+      const parsed = parseMap(text)
+      if (parsed === null) {
+        next = { ...NO_MAP, status: 'bad', dir }
+        break
+      }
+      const repoList: MapRepo[] = []
+      for (const [i, repo] of parsed.info.repos.entries()) {
+        const fp = parsed.fingerprints[i]
+        let isFresh: boolean | null = null
+        if (fp !== undefined && fp.fingerprint.startsWith('git:')) {
+          const r = await $.process
+            .run(['sh', '-c', MAP_FINGERPRINT_SH, 'sh', fp.exclude, root], { cwd: repo.path === '.' ? root : `${root}/${repo.path}`, timeoutMs: 8000 })
+            .catch(() => null)
+          const hash = r !== null && r.exitCode === 0 ? r.stdout.trim() : ''
+          isFresh = /^[0-9a-f]{40,64}$/.test(hash) ? `git:${hash}` === fp.fingerprint : null
+        }
+        repoList.push({ ...repo, isFresh })
+      }
+      next = { ...parsed.info, dir, repos: repoList }
+      break
+    }
+    const now = await $.clock.now().catch(() => 0)
+    await update($, projectMap, () => ({ ...next, checkedAt: now }))
+  } finally {
+    await update($, isMapBusy, () => false).catch(() => undefined)
+  }
+}
+
+// The openers of macOS, Linux and Windows, tried in turn: the first that the machine has takes the address.
+const URL_OPENERS: string[][] = [['open'], ['xdg-open'], ['cmd', '/c', 'start', '']]
+
+/**
+ * Opens the map's index in Obsidian, on the machine the session runs on. The desktop app draws no link
+ * but an https one, so this is a press that hands the address to the system. Obsidian opens a note only
+ * of a folder it already knows as a vault: the first time, the person opens `docs/map` as a vault there.
+ */
+async function openInObsidian($: EngineInterface): Promise<void> {
+  const cur = await read($, projectMap)
+  if (cur.status !== 'ready' || cur.dir === '') return
+  const url = `obsidian://open?path=${encodeURIComponent(`${cur.dir}/MAP.md`)}`
+  for (const opener of URL_OPENERS) {
+    const r = await $.process.run([...opener, url], { timeoutMs: 8000 }).catch(() => null)
+    if (r !== null && r.exitCode === 0) {
+      $.ui.toast('Project map: handed to Obsidian')
+      return
+    }
+  }
+  $.ui.toast(`Could not open Obsidian here. In Obsidian choose "Open folder as vault" and pick ${MAP_DIR}.`)
+}
+
 async function openBoard($: EngineInterface): Promise<boolean> {
   const r = await $.ui.open({ id: BOARD, title: 'Work board' }).catch(() => null)
   return r?.isPlaced === true
@@ -1045,6 +1189,7 @@ export const register: Register = on => {
     // $.state outlives a reload. A git refresh cut off by one (or by the app closing) left this flag set,
     // and every later refresh, the Refresh button included, returned at once: the branch never changed again.
     await update($, isGitBusy, () => false).catch(() => undefined)
+    await update($, isMapBusy, () => false).catch(() => undefined)
     const muted = (await whyNoPrompt($)) === 'env'
     await update($, isMuted, () => muted).catch(() => undefined)
     // A load of the mod starts idle, and the engine raises the state again when it is not: a `busy`
@@ -1052,7 +1197,7 @@ export const register: Register = on => {
     await update($, engineState, v => (v === null ? null : 'idle')).catch(() => undefined)
     await $.command.register({ name: 'tracker-reset', description: 'Reset the work-tracker counters' })
     await $.command.register({ name: 'band', description: 'Show or hide the work-tracker band (terminal: ctrl+x b)' })
-    await $.command.register({ name: 'board', description: 'Open the work board: tasks, errors, tokens and git' })
+    await $.command.register({ name: 'board', description: 'Open the work board: tasks, errors, tokens, git and the project map' })
     await $.command.register({ name: 'fix-errors', description: 'Send the open errors of the work tracker to Claude to resolve' })
     await $.command.register({ name: 'autofix', description: 'Auto-fix open errors when the work ends, in one batch: all, checks or off' })
     await $.tool
@@ -1073,6 +1218,7 @@ export const register: Register = on => {
       })
       .catch(() => undefined)
     void refreshRepos($, false).catch(() => undefined)
+    void refreshMap($).catch(() => undefined)
     // Open the board on every session start / reload; it waits if there is no room yet.
     void openBoard($)
     return r
@@ -1088,6 +1234,7 @@ export const register: Register = on => {
   on('command.run', { command: 'board' }, async ($, e, next) => {
     const placed = await openBoard($)
     void refreshRepos($, true).catch(() => undefined)
+    void refreshMap($).catch(() => undefined)
     return { text: placed ? 'Work board opened.' : 'Work board is waiting for room to open.' }
   })
 
@@ -1407,6 +1554,8 @@ export const register: Register = on => {
     if (isMain) {
       await refreshUsage($).catch(() => undefined)
       void refreshRepos($, false).catch(() => undefined)
+      // A turn changes files: the map may no longer match them.
+      void refreshMap($).catch(() => undefined)
       if (failed) $.ui.toast(`✗ Task failed (${e.reason})`)
       // What is still open goes back to Claude in one batch, and only once the work is at rest: not
       // while an agent or a workflow runs behind this turn, and not while the task list has open lines.
@@ -1606,6 +1755,7 @@ export const register: Register = on => {
               onPress={() => {
                 void openBoard($)
                 void refreshRepos($, true).catch(() => undefined)
+                void refreshMap($).catch(() => undefined)
               }}
             />
             <Button
@@ -1638,6 +1788,8 @@ export const register: Register = on => {
     const s = await read($, stats)
     const repoList = await read($, repos)
     const gitBusy = await read($, isGitBusy)
+    const map = await read($, projectMap)
+    const mapBusy = await read($, isMapBusy)
     const errList = await read($, errors)
     const openId = await read($, openError)
     const mode = await read($, autoFix)
@@ -1959,11 +2111,90 @@ export const register: Register = on => {
       </Box>
     )
 
+    // Under Git: the project map. What the vault holds, whether it still matches the files, and the way into Obsidian.
+    const staleRepos = map.repos.filter(r => r.isFresh === false).length
+    // Fresh is said only when every repo of the map was tested and none changed: a repo that was left out
+    // (more than this box reads, or a path that is not inside the workspace) counts as not tested.
+    const unknownRepos = map.repos.filter(r => r.isFresh === null).length + map.skipped + (map.repos.length === 0 ? 1 : 0)
+    const mapState = staleRepos > 0 ? 'stale' : unknownRepos > 0 ? 'not checked' : 'fresh'
+    const askForMap = (): void =>
+      void $.prompt
+        .fill({ text: 'Build or refresh the project map of this workspace (skill project-map of arnfar-workflow), then say what changed.' })
+        .catch(() => undefined)
+    const mapCol = (
+      <Box flexDirection="column">
+        {header(
+          'Map',
+          map.status === 'ready' ? `${map.areas} area${map.areas === 1 ? '' : 's'} · ${map.files} file${map.files === 1 ? '' : 's'}` : 'project map',
+          <Button key="map-refresh" label={mapBusy ? 'Reading…' : 'Refresh'} plain dimColor onPress={() => void refreshMap($).catch(() => undefined)} />,
+        )}
+        {map.status === 'none' ? (
+          <Box flexDirection="column">
+            <Text size="footnote" dimColor wrap="wrap" maxLines={3}>{`No project map in ${MAP_DIR} yet. A map lets Claude read one short index before it opens files.`}</Text>
+            <Box flexDirection="row" gap="sm">
+              <Button key="map-build" label="Build map" plain onPress={askForMap} />
+            </Box>
+          </Box>
+        ) : null}
+        {map.status === 'bad' ? (
+          <Box flexDirection="column">
+            <Text size="footnote" color="warning" wrap="wrap" maxLines={3}>{`${MAP_DIR}/map.json is not a map this version reads.`}</Text>
+            <Box flexDirection="row" gap="sm">
+              <Button key="map-build" label="Rebuild map" plain onPress={askForMap} />
+            </Box>
+          </Box>
+        ) : null}
+        {map.status === 'ready' ? (
+          <Box flexDirection="column">
+            <Text size="footnote" tabular wrap="truncate-end" maxLines={1}>
+              <Text color={staleRepos > 0 ? 'warning' : unknownRepos > 0 ? 'inactive' : 'success'}>{staleRepos > 0 ? '○ ' : '● '}</Text>
+              <Text weight="semibold" color={staleRepos > 0 ? 'warning' : unknownRepos > 0 ? 'inactive' : 'success'}>{mapState}</Text>
+              <Text dimColor>{` · index ~${fmtTokens(map.indexTokens)} of ~${fmtTokens(map.tokens)} tokens`}</Text>
+            </Text>
+            {map.repos.map((r, i) => (
+              <Text key={`map-repo-${i}`} size="caption" wrap="truncate-end" maxLines={1}>
+                <Text color={r.isFresh === false ? 'warning' : r.isFresh === null ? 'inactive' : 'success'}>{r.isFresh === false ? '○ ' : '● '}</Text>
+                <Text weight="medium">{r.role}</Text>
+                <Text dimColor>{` ${r.path === '.' ? '' : `${clip(r.path, 24)} · `}${r.areas} area${r.areas === 1 ? '' : 's'} · ${r.files} file${r.files === 1 ? '' : 's'} · ~${fmtTokens(r.tokens)}`}</Text>
+                {r.isFresh === false ? <Text color="warning">{' · changed since the map'}</Text> : null}
+              </Text>
+            ))}
+            {map.skipped > 0 ? (
+              <Text size="caption" dimColor wrap="truncate-end" maxLines={1}>{`${map.skipped} more repo${map.skipped === 1 ? '' : 's'} of the map not read here`}</Text>
+            ) : null}
+            {map.top.length > 0 ? section('Largest areas') : null}
+            {map.top.map((a, i) => (
+              <Text key={`map-area-${i}`} size="caption" mono tabular wrap="truncate-end" maxLines={1}>
+                <Text color="inactive">{bar(a.tokens, Math.max(1, map.top[0]?.tokens ?? 1), 8)}</Text>
+                <Text>{` ${fmtTokens(a.tokens).padStart(6)} `}</Text>
+                <Text dimColor>{clip(map.repos.length > 1 ? `${a.role}: ${a.path}` : a.path, 34)}</Text>
+              </Text>
+            ))}
+            <Box flexDirection="row" gap="sm" marginTop="xs">
+              <Button key="map-open" label="Open in Obsidian" plain onPress={() => void openInObsidian($).catch(() => undefined)} />
+              <Box flexGrow={1} />
+              {staleRepos > 0 ? <Button key="map-build" label="Rebuild map" plain onPress={askForMap} /> : null}
+            </Box>
+            <Text size="caption" dimColor wrap="truncate-end" maxLines={1}>{`${MAP_DIR}/MAP.md`}</Text>
+          </Box>
+        ) : null}
+      </Box>
+    )
+
+    const box = (key: string, body: JSX.Element): JSX.Element => (
+      <Box key={key} flexDirection="column" borderStyle="round" borderColor="subtle" paddingX={1}>
+        {body}
+      </Box>
+    )
+
     return (
       <Box flexDirection={isWide ? 'row' : 'column'} gap="sm" alignItems="flex-start">
         {column('workflow', workflow)}
         {column('tokens', tokens)}
-        {column('git', gitCol)}
+        <Box key="git-map" flexDirection="column" width={colWidth} flexShrink={1} gap="sm">
+          {box('git', gitCol)}
+          {box('map', mapCol)}
+        </Box>
       </Box>
     )
   })

@@ -12,7 +12,7 @@
     {
       "name": "work-tracker",
       "source": "./mods/work-tracker",
-      "description": "Status band and work board: tasks, tokens, git branches and PRs."
+      "description": "Status band and work board: tasks, tokens, git branches and PRs, and the project map."
     }
   ],
   "description": "Arnfar agent workflow plugins"
