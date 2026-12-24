@@ -36,7 +36,7 @@ After approval, ask for the next tasks, passing what you know:
 node <plugin-root>/tools/plan-graph.mjs <handoff folder> --done be-1,fe-1 --running be-2 --reviewing be-3 --blocked fe-2
 ```
 
-Launch every `START` line in one step, never a `HOLD`. A `VERIFY-AFTER-GROUP <ids>` line names a `Parallel` group: run `verify:` once when all its ids are done. A `SKIP` line names a task of an agent the tool does not schedule, and a `NOTE` line a `Parallel:` header it could not read: fix the plan. A task is `--done` only when section 5 accepted it. The waves are an estimate: start the next task when its `HOLD` clears, not when a whole wave ends. After a context summary, rebuild the four lists (`--done`, `--running`, `--reviewing`, `--blocked`) from the done files, `git log` and the running sessions.
+Launch every `START` line in one step, never a `HOLD`. A `VERIFY-AFTER-GROUP <ids>` line names a `Parallel` group: run `verify:` once when all its ids are done. A `SKIP` line names a task of an agent the tool does not schedule, and a `NOTE` line a `Parallel:` header it could not read: fix the plan. A task is `--done` only when section 5 accepted it. The waves are an estimate: start the next task when its `HOLD` clears, not when a whole wave ends. `--reviewing <id>` is only for a task whose review the user asked for and that is still out (section 5 step 3): no other task is ever in review. Pass that id as `--reviewing`, not `--done`, until the review is back. After a context summary, rebuild the four lists (`--done`, `--running`, `--reviewing`, `--blocked`) from the done files, `git log` and the running sessions.
 
 ## 3. The brief of one session
 
@@ -68,7 +68,7 @@ A session's report is its claim, not proof.
 
 1. The done file exists and the report has its lines (`Skills read`, `Standards check`, `Verification`, `Problems`). A session that ended without them (the command exited non-zero, or its log ends in an error) is a launch with no report: `parallel.md` §4 step 5 says what to look at, how often to start it again (twice) and what is never retried.
 2. Run the task's `verify:` yourself, in the folder it worked in.
-3. A `review: yes` task gets `/review-standards code` over its files, before any merge.
+3. No review here: `review: yes` marks a risk task for the one code review at the end, and a task gets a review of its own only when the user asks for one (`<plugin-root>/skills/agent-workflow/references/run-plan.md` section 3).
 4. Copy `Open questions` into `00-brief.md`. A contract or schema change request blocks the task (`parallel.md` §4 step 5).
 5. With worktrees, merge it (section 6). Then recompute the schedule.
 

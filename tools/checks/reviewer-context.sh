@@ -6,9 +6,13 @@
 #   2 tools/review-instructions.sh: the four modes, the steps that add to the code mode, a full copy of the skill
 #     in another folder, CRLF line ends, the refusals and their exit codes
 #   3 every mode with a reviewer names the agent, the tool and the pasted form for a generic sub-agent; the three
-#     tool-mapping files name the reviewer; the review skill says who carries the speed rules
-#   4 the model hook knows the reviewer agent as a review, with or without the Review mode line (needs node or bun)
-#   5 references/context.md: its four sections, the commands it names, and the three files that point to it
+#     tool-mapping files name the reviewer; the review skill says who carries the speed rules. Since 0.19.0 every
+#     step that launches a reviewer also says to pass the review model and `effort: high` in the launch itself
+#   4 the model hook knows the reviewer agent as a review, with or without the Review mode line (needs node or bun);
+#     a reviewer launch that passes the model is kept as it is, also where a classifier reviews each call
+#   5 references/context.md: its four sections, the commands it names, and the three files that point to it; the
+#     `## Reviews` lines of plan-notes.md that run-plan.md section 3 writes and context.md section 4 reads (0.19.0)
+#     and that the Fix loop of the review skill points to, for a review that runs outside a plan run
 #   6 hooks/pre-compact.sh: text only in a workspace of this workflow, within the size a host keeps, an end for a
 #     project folder that is no absolute POSIX path; hooks.json runs it, the Codex and Cursor hook files do not
 rvc_a=agents-src/reviewer.md; rvc_t=tools/review-instructions.sh; rvc_m=skills/review-standards/modes
@@ -77,6 +81,44 @@ for rvc_n in handoff code security ux; do
     case "$rvc_l" in *"$rvc_w"*) ;; *) bad "$rvc_m/$rvc_n.md: the launch step does not say '$rvc_w'";; esac
   done
 done
+# 0.19.0: a reviewer launch passes its model and effort itself. Before, every reviewer launch left them out, the
+# model hook set them, and a host in auto permission mode refused the first launch of each reviewer, which was then
+# made a second time. Every step of a mode file that launches a reviewer says what to pass, in the launch step
+# itself (a mode with no such step, profile and plan, launches none), and keeps the Review mode line: the reviewer
+# agent reads its instructions through it and the hook knows a review by it. models.md section 3 states the rule,
+# the three tool-mapping files and the two steps of the orchestrator that launch the final reviewers name it.
+# shellcheck disable=SC2016
+for rvc_n in "$rvc_m"/*.md; do
+  [ -f "$rvc_n" ] || continue
+  while IFS= read -r rvc_l; do
+    [ -n "$rvc_l" ] || continue
+    for rvc_w in 'Pass `model` and `effort: high` at the launch yourself: the model that `models.review` in `AGENTS.md` names, else `opus`, and no `model` for `inherit`.' 'The model hook then has nothing to change, and a host in auto permission mode does not refuse the first launch.' "The first line of its prompt is \`Review mode: <plugin-root>/skills/review-standards/modes/${rvc_n##*/}\`"; do
+      case "$rvc_l" in *"$rvc_w"*) ;; *) bad "$rvc_n: a step that launches a reviewer does not say '$rvc_w'";; esac
+    done
+  done <<RVC_EOF
+$(grep -E 'Launch [^.]*reviewer sub-agent' "$rvc_n")
+RVC_EOF
+done
+for rvc_n in handoff code security ux; do
+  [ "$(grep -cE 'Launch [^.]*reviewer sub-agent' "$rvc_m/$rvc_n.md")" = 1 ] || bad "$rvc_m/$rvc_n.md: must have exactly one step that launches a reviewer sub-agent (the checks of the launch step read that line)"
+done
+# shellcheck disable=SC2016
+{
+  grep -qF 'A reviewer has no task block, so nothing carries its model: pass it yourself at every reviewer launch. `model` is what `models.review` in `AGENTS.md` names, else `opus` (nothing for `inherit`), and `effort: high` goes with it.' skills/agent-workflow/references/models.md \
+    || bad "skills/agent-workflow/references/models.md: section 3 no longer says to pass model and effort: high at every reviewer launch (the mode files and the tool tables point to it)"
+  grep -qF 'The first prompt line `Review mode: <plugin-root>/skills/review-standards/modes/<mode>.md` stays: the reviewer agent reads its instructions through it, and the hook knows a review by it.' skills/agent-workflow/references/models.md \
+    || bad "skills/agent-workflow/references/models.md: section 3 no longer says that the Review mode line stays when the model is passed at the launch"
+  grep -F 'fresh read-only reviewer' skills/agent-workflow/references/claude-code-tools.md | grep -qF 'Pass `model` (what `models.review` in `AGENTS.md` names, else `opus`; nothing for `inherit`) and `effort: high` in the same call (`references/models.md` section 3)' \
+    || bad "claude-code-tools.md: the reviewer row must say to pass model and effort: high in the same call"
+  for rvc_n in codex cursor; do
+    grep -F 'fresh read-only reviewer' "skills/agent-workflow/references/$rvc_n-tools.md" | grep -F 'Pass the review model and high effort where' | grep -qF '(`references/models.md` section 3)' \
+      || bad "$rvc_n-tools.md: the reviewer row must say to pass the review model and high effort where the host's tool takes them"
+  done
+  grep -E '^6\. \*\*End\.\*\*' skills/agent-workflow/references/parallel.md | grep -qF 'each with `model` and `effort: high` as `references/models.md` §3 says' \
+    || bad "parallel.md section 4 step 6: the launch of the final reviewers does not pass model and effort: high (models.md section 3)"
+  grep -F '**One code review per feature.**' skills/agent-workflow/references/run-plan.md | grep -qF 'Pass `model` and `effort: high` on each launch, as `<plugin-root>/skills/agent-workflow/references/models.md` section 3 says for a reviewer.' \
+    || bad "run-plan.md section 3: the launch of the final reviewers does not pass model and effort: high (models.md section 3)"
+}
 # shellcheck disable=SC2016
 grep -F 'Launch one fresh read-only reviewer sub-agent' "$rvc_m/code.md" | grep -qF 'a line `Add: <ids>` with those of the steps 4m, 4i and 4d that apply' \
   || bad "$rvc_m/code.md: the launch step does not name the Add: line for steps 4m, 4i and 4d"
@@ -101,6 +143,16 @@ if command -v node >/dev/null 2>&1 || command -v bun >/dev/null 2>&1; then
   rvc_hm arnfar-workflow:reviewer 'look at this diff'                                                          ''                  '"agent":"review","stage":"review","given":null,"model":"opus","effort":"high"'
   rvc_hm arnfar-workflow:reviewer 'Review mode: /p/skills/review-standards/modes/ux.md'                        ',"model":"sonnet"' '"action":"raise","agent":"review"'
   rvc_hm arnfar-workflow:reviewer 'Review mode: /p/skills/review-standards/modes/ux.md'                        ',"model":"opus"'   '"action":"keep"'
+  # 0.19.0: the launch the mode files now prescribe (model and effort passed) is kept, and where a classifier reviews
+  # each call (auto mode) the hook gives no answer for it, so nothing is refused; the launch that leaves them out is
+  # still refused once there, with the arguments to pass
+  rvc_hm arnfar-workflow:reviewer 'Review mode: /p/skills/review-standards/modes/code.md\nAdd: 4i\nthe brief' ',"model":"opus","effort":"high"' '"action":"keep","agent":"review"'
+  rvc_au() { printf '{"tool_name":"Agent","permission_mode":"auto","tool_input":{"subagent_type":"arnfar-workflow:reviewer","prompt":"Review mode: /p/skills/review-standards/modes/%s.md\\nthe brief"%s}}' "$1" "$2" | CLAUDE_PROJECT_DIR="$rvc_tmp" bash hooks/agent-model.sh 2>/dev/null; }
+  for rvc_n in handoff code security ux; do
+    [ -z "$(rvc_au "$rvc_n" ',"model":"opus","effort":"high"')" ] || bad "model hook: in auto mode a $rvc_n reviewer launched with model opus and effort high must get no answer (nothing to change, so nothing is refused): $(rvc_au "$rvc_n" ',"model":"opus","effort":"high"')"
+    case "$(rvc_au "$rvc_n" '')" in *'"permissionDecision":"deny"'*'model: \"opus\", effort: \"high\"'*) ;; *) bad "model hook: in auto mode a $rvc_n reviewer launched with no model must be refused with the arguments model opus and effort high (the launch steps pass them so that this does not happen)";; esac
+  done
+  unset -f rvc_au
 fi
 
 # 5 the context reference
@@ -119,6 +171,36 @@ fi
 grep -F '**Context.**' skills/agent-workflow/SKILL.md | grep -qF '`agent-workflow/references/context.md`' || bad "skills/agent-workflow/SKILL.md: section 4 has no Context rule that names agent-workflow/references/context.md"
 grep -qF '<plugin-root>/skills/agent-workflow/references/context.md` section 3' skills/agent-workflow/references/run-plan.md || bad "run-plan.md: section 1 no longer points to context.md section 3 before the first launch"
 grep -qF '<plugin-root>/skills/agent-workflow/references/context.md` section 4' skills/agent-workflow/references/parallel.md || bad "parallel.md: section 4 no longer says how a lost board is built again (context.md section 4)"
+# 0.19.0: a review that has ended is on disk. Before, no file recorded that a review passed, so a session that picked
+# a feature up ran the review again. run-plan.md section 3 writes one line per review under `## Reviews` of
+# plan-notes.md, context.md section 4 reads those lines, and the summary text of the PreCompact hook names the place.
+# The writer and the reader name the same heading and the same two line forms.
+rvc_r=skills/agent-workflow/references/run-plan.md
+# shellcheck disable=SC2016
+{
+  rvc_l="$(awk '/^## 3\. Reviews/{f=1;next} /^## /{f=0} f' "$rvc_r" 2>/dev/null | grep -F -- '- **Record.**')"
+  [ -n "$rvc_l" ] || bad "$rvc_r: section 3 has no Record rule (the line that records a finished review)"
+  for rvc_w in 'When a review and its fix round are over, append one line under `## Reviews` in `plan-notes.md` of the handoff folder' '`- <YYYY-MM-DD> <mode> <role or all>: pass`' '`- <YYYY-MM-DD> <mode> <role or all>: <n> open (<what>)`' 'The date comes from `date +%Y-%m-%d`' 'context.md` section 4 reads these lines when the feature is picked up: a review with a `pass` line is not run again, and one with no line has not run'; do
+    case "$rvc_l" in *"$rvc_w"*) ;; *) bad "$rvc_r: the Record rule of section 3 does not say '$rvc_w'";; esac
+  done
+  rvc_l="$(awk '/^## 4\. Picking a feature up/{f=1;next} /^## /{f=0} f' "$rvc_c" 2>/dev/null)"
+  for rvc_w in "rg -n -A 12 '^## Reviews' <handoff folder>/plan-notes.md" '(`run-plan.md` section 3 writes one line per review)' 'A review with a `pass` line is not run again.' 'A line that says `open` names findings that are still to fix or to show to the user.' 'A review with no line has not run' 'is done, whatever its `review:` line says: no review belongs to a single task'; do
+    case "$rvc_l" in *"$rvc_w"*) ;; *) bad "$rvc_c: section 4 does not say '$rvc_w' (it reads the lines run-plan.md section 3 writes under ## Reviews)";; esac
+  done
+  grep -qxF '| Which reviews have ended, and how | `plan-notes.md` (`## Reviews`, one line per review) | no |' "$rvc_c" 2>/dev/null || bad "$rvc_c: the table of section 1 has no row for the reviews that have ended (plan-notes.md, ## Reviews)"
+  grep -qF 'A review that has ended is in plan-notes.md under "## Reviews".' hooks/pre-compact.sh 2>/dev/null || bad "hooks/pre-compact.sh: the summary text no longer says where a review that has ended is recorded (plan-notes.md, ## Reviews)"
+  grep -qF 'Every review that is still out (its mode, its role and its agent id)' hooks/pre-compact.sh 2>/dev/null || bad "hooks/pre-compact.sh: the summary text no longer keeps the reviews that are still out (no file holds them)"
+  # a review that runs outside a plan run (a security or ux review on request, the handoff review) never reads
+  # run-plan.md section 3 by itself: the Fix loop of the review skill, which every mode reads, sends it there
+  grep -F '**Fix loop (all modes).**' skills/review-standards/SKILL.md 2>/dev/null | grep -qF 'When a review of a feature and its fix round are over, record it: one line under `## Reviews` in `plan-notes.md`, as `agent-workflow/references/run-plan.md` section 3 says.' || bad "skills/review-standards/SKILL.md: the Fix loop no longer sends a finished review to its record line (## Reviews in plan-notes.md, run-plan.md section 3)"
+}
+# the command of context.md finds the lines the Record rule writes, on a sample plan-notes.md (when rg is installed)
+if command -v rg >/dev/null 2>&1; then
+  printf '# Plan notes\n\n- be-2 is its own task.\n\n## Reviews\n- 2026-12-24 code backend: pass\n- 2026-12-24 security all: 2 open (IDOR on GET /notes/:id; a token in a log line)\n' > "$rvc_tmp/plan-notes.md"
+  rvc_l="$(rg -n -A 12 '^## Reviews' "$rvc_tmp/plan-notes.md" 2>/dev/null)"
+  { printf '%s\n' "$rvc_l" | grep -qE '^[0-9]+-- 2026-12-24 code backend: pass$' && printf '%s\n' "$rvc_l" | grep -qE '^[0-9]+-- 2026-12-24 security all: 2 open \(.+\)$' && ! printf '%s\n' "$rvc_l" | grep -q 'its own task'; } \
+    || bad "$rvc_c: the command of section 4 (rg -n -A 12 '^## Reviews') does not print the two record lines of a sample plan-notes.md and nothing above the heading: $(printf '%s' "$rvc_l" | tr '\n' '|')"
+fi
 
 # 6 the PreCompact hook
 rvc_h=hooks/pre-compact.sh

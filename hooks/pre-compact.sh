@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PreCompact hook (Claude Code): says what a context summary must keep while a feature of this workflow is planned
-# or run. The board of a run (which task is done, running, in review or blocked) and the agent id of each launch
+# or run. The board of a run (which task is done, running, blocked or ready) and the agent id of each launch
 # live only in the chat (skills/agent-workflow/references/parallel.md section 4), and a fix round resumes an agent
 # by that id: a summary that drops them leaves the session to build the board again from the files.
 # Claude Code adds the plain text a PreCompact hook prints, with exit 0, to the instructions of the summary
@@ -25,9 +25,9 @@ done
 cat <<EOF
 arnfar-workflow: when this conversation plans or runs a feature of the workflow, keep the following in the summary, in the words and ids the conversation uses.
 1. The feature name and its handoff folder, and which plan files the user has approved (no file records a plan's approval).
-2. The board of the run: every task id as done, running, in review, blocked or ready, with the reason for each blocked one.
+2. The board of the run: every task id as done, running, blocked or ready, with the reason for each blocked one.
 3. For every sub-agent launched: its agent id, its task id and its model. A fix round resumes the agent by that id.
-4. Review findings that are not fixed yet, each with its file:line and the task it belongs to.
+4. Every review that is still out (its mode, its role and its agent id), and the review findings that are not fixed yet, each with its file:line and the task it belongs to. A review that has ended is in plan-notes.md under "## Reviews".
 5. Open questions, assumed: items and decisions of the user that no file holds yet, in the user's own words.
 6. Commands and servers that are still running, and which task started each.
 Leave out the text of skills, plans, handoff files, diffs and tool output: they are read again from disk.

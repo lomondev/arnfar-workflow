@@ -47,6 +47,7 @@ ps_steps plan-contract 1 2 3 3a 3a2 3a3 3a4 3b 3c 4 5 6 7 8 9
 # run-plan.md: the three parts and every plan kind
 ps_rp=skills/agent-workflow/references/run-plan.md
 if [ ! -f "$ps_rp" ]; then bad "no $ps_rp"; else
+  # (section 3 is checked rule by rule in tools/checks/orchestrator.sh, part 4: one code review per feature)
   for ps_w in '## 1. Launch' '## 2. Read the plan task by task' '## 3. Reviews' '`plan-be`' '`plan-fe`' '`plan-mobile`' '`plan-desktop`' 'Never switch from `sub-agent` to inline after approval' 'Never review a task whose `verify:` failed' 'resumes the agent that wrote the file' 'The user decides about committing.'; do
     grep -qF -- "$ps_w" "$ps_rp" || bad "run-plan.md lacks: $ps_w"
   done
@@ -77,6 +78,42 @@ done
 ps_has skills/plan-contract/SKILL.md 'Rule: R1' 'covers: R2, R5' 'src-tauri/tauri.conf.json' '/plan-desktop' 'docs/handoffs/<feature>/reference/' 'resuming the agent that wrote the file' 'Resolve the paths of `backend-request-response` and `backend-error-validation`' 'plan-contract/references/delta.md' 'plan-contract/references/ui-constraints.md'
 grep -qF 're-launching the writing agent' skills/plan-contract/SKILL.md && bad "plan-contract: a fix round still re-launches the writing agent"
 grep -qF 'Read in full: `backend-request-response`' skills/plan-contract/SKILL.md && bad "plan-contract still reads the contract skills in full"
+# `review: yes` (0.19.0): each plan skill has one owner sentence for its list of reasons, the `review:` line of its
+# task template. The list is narrow: money, a permission, auth or tenant check, a migration that cannot be undone or
+# that changes a table with data, and for desktop the security list. A reason that was dropped (a migration that only
+# adds a new table or a reversible column, a destructive action, shared code, a shared helper, a shared domain
+# model, a library the repo does not have) is in no owner sentence, and no other sentence of the skill gives a
+# task `review: yes` by itself. The line also says what `yes` does now: it marks a risk task and launches no review.
+ps_rv() { ps_f="skills/$1/SKILL.md"; [ -f "$ps_f" ] || { bad "no $ps_f"; return 0; }
+  ps_h="$(grep -E '^  review: <' "$ps_f")"
+  [ "$(printf '%s\n' "$ps_h" | grep -c .)" = 1 ] || { bad "$ps_f: the task template must have exactly one 'review:' line (the owner of the review: yes list)"; return 0; }
+  [ "$(grep -cF '(this line is the owner of the list)' "$ps_f")" = 1 ] || bad "$ps_f: '(this line is the owner of the list)' must be there once, in the review: line of the task template"
+  # shellcheck disable=SC2016
+  for ps_w in "$2" '(this line is the owner of the list)' '`yes` marks a risk task: it launches no review, and the one code review of the feature reads its files first' '(`<plugin-root>/skills/agent-workflow/references/run-plan.md` section 3)'; do
+    case "$ps_h" in *"$ps_w"*) ;; *) bad "$ps_f: the review: line of the task template lacks: $ps_w";; esac
+  done
+  ps_w="$(printf '%s\n' "$ps_h" | grep -oiE 'new table|reversible column|destructive|shared|shares|helper|domain model|library|rewrites code|by default; yes for' | sort -u | tr '\n' ',')"
+  [ -z "$ps_w" ] || bad "$ps_f: the review: line of the task template names a reason that is no review: yes reason since 0.19.0 (${ps_w%,})"
+}
+# shellcheck disable=SC2016
+{
+  ps_rv plan-be 'no by default; `yes (<reason>)` only for money logic or a calculation, a permission, auth or tenant check, and a migration that is not reversible or that changes a table that already holds data'
+  ps_rv plan-fe 'no by default; `yes (<reason>)` only for money shown or calculated, permission-dependent actions, and auth or logout'
+  ps_rv plan-mobile 'no by default; `yes (<reason>)` only for money shown or calculated, permission-dependent actions, and auth or logout'
+  ps_rv plan-desktop 'no by default; `yes (<reason>)` only for money shown or calculated, permission-dependent actions, auth or logout, and every task of the security list'
+}
+unset -f ps_rv
+# the sentences that gave `review: yes` for a dropped reason keep their structure and no longer set the value
+grep -F 'Never plan a library the repo does not have' skills/plan-fe/SKILL.md | grep -qF 'then it is its own task, with the reason it stays apart in `plan-notes.md`' || bad "skills/plan-fe/SKILL.md: a library the repo does not have must still be its own task, with the reason in plan-notes.md"
+grep -F 'library the repo does not have' skills/plan-fe/SKILL.md | grep -qF 'review: yes' && bad "skills/plan-fe/SKILL.md: a library the repo does not have gets review: yes again (it is no review: yes reason; the review: line of the task template owns the list)"
+grep -qF 'a domain model used by more than one slice, or one that holds a `review: yes` reason (the `review:` line of the format below)' skills/plan-be/SKILL.md || bad "skills/plan-be/SKILL.md: the separate task for a domain model must point to the review: line for its review: yes reasons, not name its own"
+grep -qF 'A finished task the change re-opens becomes a new task; its `review:` value follows the list of its plan skill.' skills/plan-contract/references/delta.md || bad "skills/plan-contract/references/delta.md: a re-opened task must take its review: value from the list of its plan skill (re-opening is no review: yes reason by itself)"
+# the desktop security list is unchanged and still the list plan review reads
+grep -qF 'every task of the security list of `/plan-desktop` step 8 has `review: yes` and `model: opus`' skills/review-standards/modes/plan.md || bad "skills/review-standards/modes/plan.md: the desktop plan check no longer asks review: yes and model: opus of every task of the security list"
+# plan review check 13 and models.md name no reason of their own: the plan skills own the list
+grep '^13\. Model:' skills/review-standards/modes/plan.md | grep -qF 'a coding task with `review: yes` is `opus`, because every reason its plan skill accepts for `review: yes` is in the right-hand column of that table' || bad "skills/review-standards/modes/plan.md: check 13 must say that a review: yes task is opus because every reason its plan skill accepts is in the right-hand column of the models table"
+grep '^13\. Model:' skills/review-standards/modes/plan.md | grep -qiE 'shared code|a state change with rules|a lock, ' && bad "skills/review-standards/modes/plan.md: check 13 lists review: yes reasons of its own again (shared code, a lock): the review: line of each plan skill owns the list"
+grep -qF '**`review: yes` and `opus` go together.** A coding task whose `review:` is yes for one of the reasons in the right-hand column is `opus`.' skills/agent-workflow/references/models.md || bad "skills/agent-workflow/references/models.md: the rule 'review: yes and opus go together' is gone or reworded (plan review check 13 rests on it)"
 # the example reference path of the plan-fe template exists
 grep -qF 'references/bootstrap.md' skills/plan-fe/SKILL.md && bad "plan-fe names references/bootstrap.md, which does not exist"
 unset ps_aw ps_pointer ps_s ps_f ps_r ps_end ps_h ps_w ps_n ps_rp

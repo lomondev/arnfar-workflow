@@ -92,23 +92,43 @@ python3 -B tools/feature-cost.py | grep -q '^Main chat [0-9,]* | sub-agents [0-9
 python3 -B tools/feature-cost.py | grep -qF "$tlroot" && bad "feature-cost.py prints an absolute path (paths are relative to the plugin root)"
 python3 -B tools/feature-cost.py --nope >/dev/null 2>&1; [ $? = 2 ] || bad "feature-cost.py: a bad argument should be a usage error (exit 2)"
 # feature-cost.py: a code reviewer counts the checklist of each listed skill (what tools/skill-checklist.sh prints), not the
-# whole skill; a skill with no checklist and ponytail-review count whole; a tree where the files are gone names them
+# whole skill; a skill with no checklist and ponytail-review count whole; a tree where the files are gone names them.
+# Changed in 0.19.0 (review once): the model has no reviewer of a single task any more. Until then it counted two of
+# them ("2c reviewer of the database task", "2d reviewer of one backend slice") and the case of the backend
+# reviewer below read step 2c as well. The code reviewers are now the two final ones, one per touched role, and the
+# cases below fail when a reviewer of one task comes back into the launch list or the Assumed list stops saying
+# that none is launched.
 tlo="$(python3 -B tools/feature-cost.py)"
-for tli in '2c reviewer of the database task' '4a final reviewer, backend role'; do
-  printf '%s\n' "$tlo" | awk -v s="$tli" 'index($0, s) { on = 1; next } /^\[/ { on = 0 } on' > "$tl/fc"
-  grep -q 'skills/backend-standard/SKILL.md (review checklist: output of tools/skill-checklist.sh)$' "$tl/fc" || bad "feature-cost.py: '$tli' must count the review checklist of backend-standard"
-  grep -q 'skills/backend-standard/SKILL.md$' "$tl/fc" && bad "feature-cost.py: '$tli' still counts backend-standard whole"
-  grep -q 'skills/ponytail-review/SKILL.md$' "$tl/fc" || bad "feature-cost.py: '$tli' must count ponytail-review whole"
-done
-# ui-audit is in the skills: of every screen task: the frontend reviewer counts its review checklist, the coding agent the
-# whole file; a listed skill with no checklist section still counts whole (a sample tree with such a ui-audit)
+printf '%s\n' "$tlo" | grep -qE '^\[sub-agent\] [0-9a-z]+ reviewer of ' && bad "feature-cost.py: the launch list has a reviewer of one task again (no code review runs after a single task: skills/agent-workflow/references/run-plan.md section 3)"
+printf '%s\n' "$tlo" | grep -q '^- no review after a single task; one final review over the whole feature: one reviewer per touched role (backend, frontend)' || bad "feature-cost.py: the Assumed list does not say 'no review after a single task; one final review over the whole feature: one reviewer per touched role (backend, frontend)'"
+printf '%s\n' "$tlo" | grep -q '^- /plan-be: .*have review: yes, which marks a risk task and launches no reviewer$' || bad "feature-cost.py: the Assumed line of /plan-be does not say that review: yes marks a risk task and launches no reviewer"
+tli='4a final reviewer, backend role'
+printf '%s\n' "$tlo" | awk -v s="$tli" 'index($0, s) { on = 1; next } /^\[/ { on = 0 } on' > "$tl/fc"
+grep -q 'skills/backend-standard/SKILL.md (review checklist: output of tools/skill-checklist.sh)$' "$tl/fc" || bad "feature-cost.py: '$tli' must count the review checklist of backend-standard"
+grep -q 'skills/backend-standard/SKILL.md$' "$tl/fc" && bad "feature-cost.py: '$tli' still counts backend-standard whole"
+grep -q 'skills/ponytail-review/SKILL.md$' "$tl/fc" || bad "feature-cost.py: '$tli' must count ponytail-review whole"
+# ui-audit is in the skills: of every screen task: the coding agent counts the whole file, and the frontend reviewer
+# counts nothing of it. Changed in 0.19.0: until then the reviewer counted its review checklist, and this case asked
+# for that line. A code brief now has no checklist command for ui-audit or motion-audit (modes/code.md step 3: the
+# plans use only their script checks, which the writing agent ran), so the step of the frontend reviewer must not
+# name the skill at all, and the mode must still say so. The other screen skills keep their checklist line.
+# (The one exception of that step, a page that was not rendered, brings the ui-audit command into the brief. The
+# assumed feature renders its pages, so the script counts nothing for it; tools/checks/review-checklists.sh, case
+# f3, holds the exception.)
+# A listed skill with no checklist section still counts whole (a sample tree with such a frontend-ui; the sample was
+# a ui-audit while the reviewer still read that skill)
 printf '%s\n' "$tlo" | awk -v s='4b final reviewer, frontend role' 'index($0, s) { on = 1; next } /^$/ { on = 0 } on' > "$tl/fc"
-grep -q 'skills/ui-audit/SKILL.md (review checklist: output of tools/skill-checklist.sh)$' "$tl/fc" || bad "feature-cost.py: the frontend reviewer must count the review checklist of ui-audit"
-grep -qE 'skills/ui-audit/SKILL\.md($| \(whole file)' "$tl/fc" && bad "feature-cost.py: the frontend reviewer still counts ui-audit whole"
+grep -q 'skills/frontend-ui/SKILL.md (review checklist: output of tools/skill-checklist.sh)$' "$tl/fc" || bad "feature-cost.py: the frontend reviewer must count the review checklist of frontend-ui"
+grep -q 'skills/ui-audit/SKILL\.md\|skills/motion-audit/SKILL\.md' "$tl/fc" && bad "feature-cost.py: the frontend reviewer still counts ui-audit or motion-audit (a code brief has no checklist command for them: skills/review-standards/modes/code.md step 3)"
+# shellcheck disable=SC2016
+sed -n '/^3\. Build the review brief/,/^4\. /p' skills/review-standards/modes/code.md | grep -F 'For each listed skill except `ponytail-review`, `ui-audit` and `motion-audit` the brief holds one command line' | grep -qF '`ui-audit` and `motion-audit` get no command' || bad "feature-cost.py counts no ui-audit checklist for a code reviewer, but step 3 of skills/review-standards/modes/code.md no longer says that the brief has no command for ui-audit and motion-audit: change the mode or the SCRIPT_ONLY list of the script"
 printf '%s\n' "$tlo" | awk -v s='3a frontend screen task' 'index($0, s) { on = 1; next } /^$/ { on = 0 } on' | grep -q 'skills/ui-audit/SKILL.md$' || bad "feature-cost.py: the frontend screen task must count ui-audit whole (the coding agent runs its checks)"
-mkdir -p "$tl/nock/tools" "$tl/nock/skills/ui-audit" && cp tools/feature-cost.py tools/skill-checklist.sh tools/resolve-skill.sh "$tl/nock/tools/"
+mkdir -p "$tl/nock/tools" "$tl/nock/skills/frontend-ui" "$tl/nock/skills/ui-audit" && cp tools/feature-cost.py tools/skill-checklist.sh tools/resolve-skill.sh "$tl/nock/tools/"
+printf -- '---\nname: frontend-ui\ndescription: x\n---\n\n# Frontend UI\n\n## Steps\n\n1. look\n' > "$tl/nock/skills/frontend-ui/SKILL.md"
 printf -- '---\nname: ui-audit\ndescription: x\n---\n\n# UI audit\n\n## Steps\n\n1. look\n' > "$tl/nock/skills/ui-audit/SKILL.md"
-python3 -B "$tl/nock/tools/feature-cost.py" 2>/dev/null | grep -q 'skills/ui-audit/SKILL.md (whole file: no checklist section)$' || bad "feature-cost.py: a listed skill with no checklist section must count whole for the reviewer"
+python3 -B "$tl/nock/tools/feature-cost.py" 2>/dev/null > "$tl/fc"
+grep -q 'skills/frontend-ui/SKILL.md (whole file: no checklist section)$' "$tl/fc" || bad "feature-cost.py: a listed skill with no checklist section must count whole for the reviewer"
+grep -q 'skills/ui-audit/SKILL.md (whole file: no checklist section)$' "$tl/fc" && bad "feature-cost.py: ui-audit with no checklist section is counted whole for the reviewer, who gets no command for it and reads nothing of it"
 # the reference files only some features load are named with their size and case, are in no total, and a gone one is missing
 printf '%s\n' "$tlo" | grep -q '^- the brief comes from /plan-contract .*are not read$' || bad "feature-cost.py: the Assumed list does not say which reference files the assumed feature leaves unread"
 printf '%s\n' "$tlo" | grep -q '^Not read by the assumed feature, so in no total .*complete for agent-refs/ and the references/ folders of plan-be, plan-fe, plan-contract and plan-desktop, while a reference file of another skill is shown only when a list in this script names it):$' || bad "feature-cost.py: the heading of the unread files must say for which folders the list is complete and that other reference files are shown only when named"
@@ -132,9 +152,12 @@ mkdir -p "$tl/loose/agent-refs/desktop" && printf '# New\n' > "$tl/loose/agent-r
 python3 -B "$tl/loose/tools/feature-cost.py" --json 2>/dev/null | python3 -c 'import json,sys
 d=json.load(sys.stdin); assert d["unlisted"]==["agent-refs/designer-new-case.md","agent-refs/desktop/deep-case.md","skills/plan-fe/references/new-case.md"], d["unlisted"]' 2>/dev/null || bad "feature-cost.py --json: a .md file under agent-refs/ (a folder below it too) or plan-fe/references/ that no step and no not_read() row names must be in unlisted, and a named one or a file of another kind must not"
 python3 -B "$tl/loose/tools/feature-cost.py" 2>/dev/null | grep -qx '  agent-refs/designer-new-case.md' || bad "feature-cost.py: a file that no list names is not printed under 'In no step and not under Not read'"
+# changed in 0.19.0: four code reviewer launches (two of single tasks, two final ones) became the two final ones, and
+# every launch of an agent that reads a review mode is named here: the handoff reviewer and those two
 python3 -B tools/feature-cost.py --json | python3 -c 'import json,sys
-d=json.load(sys.stdin); r=[s for s in d["steps"] if "reviewer of" in s["step"] or "final reviewer" in s["step"]]
-assert len(r)==4 and all(0<s["chars"]<45000 for s in r), r' 2>/dev/null || bad "feature-cost.py --json: the four code reviewer launches must each be under 45,000 characters (they read checklists, not whole skills)"
+d=json.load(sys.stdin); r=[s for s in d["steps"] if "final reviewer" in s["step"]]
+assert len(r)==2 and all(s["times"]==1 for s in r) and all(0<s["chars"]<45000 for s in r), r
+assert sorted(s["step"] for s in d["steps"] if "reviewer" in s["step"])==["1c handoff reviewer","4a final reviewer, backend role","4b final reviewer, frontend role"], [s["step"] for s in d["steps"]]' 2>/dev/null || bad "feature-cost.py --json: the code reviewer launches must be the two final ones (one per touched role, no reviewer of a single task), each under 45,000 characters (they read checklists, not whole skills)"
 mkdir -p "$tl/gone/tools" && cp tools/feature-cost.py tools/skill-checklist.sh tools/resolve-skill.sh "$tl/gone/tools/"
 python3 -B "$tl/gone/tools/feature-cost.py" --json 2>/dev/null | python3 -c 'import json,sys
 d=json.load(sys.stdin); assert d["total"]==0 and "skills/backend-standard/SKILL.md" in d["missing"] and "skills/review-standards/modes/code.md" in d["missing"] and "agent-refs/designer-reference.md" in d["missing"], d' 2>/dev/null || bad "feature-cost.py: in a tree without the plugin files --json must end with total 0 and name them under missing (the unread reference files too)"

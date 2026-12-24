@@ -58,7 +58,7 @@ One that is known at the stop is shown there as its own numbered line and is acc
 Nothing is removed, and no review moves to a smaller model.
 - Plan review runs on every `plan-*.md` before the stop. Until the one approval, its check 5 accepts `status: draft` together with `reviewed: pass` for 01 and 02.
 - The handoff review runs as under `each`. A handoff file edited after `reviewed: pass` loses that line until its review passes again.
-- Code review runs after each `review: yes` task and once over the feature, with the `security` and `ux` reviews when `agent-workflow` section 4b says so.
+- Code review runs once over the feature, after its last task, with the `security` and `ux` reviews when `agent-workflow` section 4b says so; no review runs after a single task.
 - Nothing is dispatched on `reviewed: pass` alone: the ready set holds a task until 01 and 02 are `approved`.
 
 ## 6. Stops that are never merged or skipped

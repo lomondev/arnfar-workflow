@@ -4,7 +4,7 @@ description: >
   Code review of a change, for bugs, risk, scale, missing tests, speed and
   unneeded code. Use for "review this", "code review", "review the last
   commit", "review my PR", "is this over-engineered". Lists findings, changes
-  no code. For the review gate of a plan, handoff or task use review-standards.
+  no code. For the review gate of a plan, handoff or feature use review-standards.
 ---
 
 Review a change like the senior developer who will be paged when it breaks.

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // plan-graph.mjs <handoff folder> [--done ids] [--running ids] [--reviewing ids] [--blocked ids] [--max N] [--worktrees] [--waves]
 // --reviewing: written and verify passed, review not back yet. It holds no writer, and dependants may start on it.
+//   Since 0.19.0 only for a review of one task that the user asked for: no review follows a task by itself.
 // Reads the coding tasks of plan-*.md (agent database, backend, frontend, mobile or desktop; ids be-N, fe-N, mobile-N,
 // desktop-N, with a role as be-<role>-N) and says which can start now (default) or the whole schedule (--waves).
 // Lines it prints: START, RUNNING, REVIEWING, BLOCKED, HOLD <id> <why>, then a count; with --waves one line per wave.

@@ -41,7 +41,7 @@ Do not write application code. The output is a plan file only. Never include bac
 | state shared by several components that is not server data and not in the URL, in a repo that already has `zustand` | `zustand-store/SKILL.md` |
 | server-side logging (route handlers, `instrumentation.ts`) | `structured-logging/SKILL.md` |
 
-Never plan a library the repo does not have (a form, table or state library in a template-based repo, server actions, shadcn, MUI) unless the user asked for it; then it is its own task with `review: yes`.
+Never plan a library the repo does not have (a form, table or state library in a template-based repo, server actions, shadcn, MUI) unless the user asked for it; then it is its own task, with the reason it stays apart in `plan-notes.md`.
 
 7. List `Version gaps`: for each chosen skill, compare the version it targets (its first lines) with the resolved version. Record every mismatch and how the task will avoid copying version-specific code.
 8. If `docs/handoffs/<feature>/00-brief.md` does not exist, create a minimal one as section 1 of `<plugin-root>/skills/plan-fe/references/own-brief.md` says.
@@ -64,7 +64,7 @@ Never plan a library the repo does not have (a form, table or state library in a
   reuse: <per non-feature-specific need: `use <name> (<file>)`, `extend <name> (<file>)`, or `new <name> in <shared folder> (none found; searched <terms>)`; `none: <reason>` only when the task has no such need>
   inputs: 00-brief.md, 01-design.md, 02-contract.md (those that exist), plus 03-be-done.md when it was `done` at planning time or the task does the Backend check
   tests: <what tests this task adds or updates and where (file paths), then `covers: R2, R5` naming the `Rule:` ids of `00-brief.md` the task proves; or `none: <reason>`; branching, looping and money logic need tests, so `none` is not allowed for them; name the behaviour a user or assistive tech observes ("the active language is announced as selected"), never an attribute or implementation (`aria-pressed`), so an equivalent implementation is not a deviation>
-  review: <no by default; yes for a task that handles money, permissions or auth, or a destructive action, and for a task that rewrites code every screen shares (the theme, the app shell, auth or logout, a navigation blocker): the cost of a defect there, not the task's category, decides>
+  review: <no by default; `yes (<reason>)` only for money shown or calculated, permission-dependent actions, and auth or logout (this line is the owner of the list). `yes` marks a risk task: it launches no review, and the one code review of the feature reads its files first (`<plugin-root>/skills/agent-workflow/references/run-plan.md` section 3)>
   done-when: <verifiable condition, including no new failures in the verify command versus the baseline recorded in `conventions:`, the `tests:` outcome, the Standards check from the dispatched skills, every `reuse:` decision honored, and for a task that adds or changes a screen a `Visual check` section in 04-fe-done.md with the `ui-audit` results (and the `motion-audit` result when the task has custom motion), or each marked `not checked: reason`, and the repo's test command when the header says `verify:` has no test step>
 ```
 

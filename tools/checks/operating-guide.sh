@@ -8,6 +8,8 @@
 # After the review of 0.17.0 the numbers are tied to the scripts: the default of WORK_BOARD_STALE_HOURS is read from
 # tools/work-board.sh, and the refused names are compared both ways (a name the page gives and the tool lacks fails
 # too). More sentences are kept: a false one planted in their place failed no check before.
+# Since 0.19.0 the page may not say again that a code review follows a `review: yes` task, and it keeps the
+# sentence that no review runs after a single task and the one that says no session ran on the 0.19.0 rules.
 # Not checked: a key or variable named outside those two tables, whether the reader acts on the name or only
 # mentions it, and whether the two tables list every key and variable the plugin reads.
 # Runs from the repo root on bash 3.2; needs python3. Calls bad "<message>" on failure.
@@ -30,8 +32,9 @@ else
   # every row of a table has the column count of the header row above it
   og_t="$(awk '/^\|/ { n = gsub(/\|/, "|"); if (!in_t) { want = n; in_t = 1 } else if (n != want) printf "%d ", NR; next } { in_t = 0 }' "$og")"
   [ -z "$og_t" ] || bad "operating-guide: table rows with another column count than their header, lines $og_t"
-  # sentences that said more than the plugin's text does, or that mislead (second reading, 2026-12-22; the last
-  # seven from the round 4 review: CI had run, the pipeline line was never shown in full, two remedies did not work)
+  # sentences that said more than the plugin's text does, or that mislead (second reading, 2026-12-22; seven from
+  # the round 4 review: CI had run, the pipeline line was never shown in full, two remedies did not work; the last
+  # three are the rule before 0.19.0, a code review after a `review: yes` task)
   while IFS= read -r og_s; do
     [ -n "$og_s" ] || continue
     grep -qF -- "$og_s" "$og" && bad "operating-guide: says \"$og_s\" again, which the plugin's text does not support"
@@ -51,6 +54,9 @@ allow `SECURITY_SCAN_TOOLS=all` per project
 a task on `opus` that fails twice
 (auto mode)
 None was run again for this page
+`code` after each `review: yes` task
+`code` when the task says `review: yes`
+decides which tasks get their own code review
 OG
   # what the corrections rest on stays in the page
   while IFS= read -r og_s; do
@@ -75,6 +81,8 @@ section `Migrations to run`
 (exit 2)
 INFO installed copy: newest installed is <x>, this folder is <y>` |
 Since 0.18.0 a reference file states how a new session picks the feature up; it was not run on a feature
+no review runs after a single task
+Nothing: no session, no review and no eval case ran on the 0.19.0 rules
 the next pull request or push to `main`
 | `parallel: { integrate: <branch> }` |
 | `WORK_BOARD_STALE_HOURS` |
