@@ -111,7 +111,8 @@ def session_rule() -> tuple[str, int]:
 
 
 def reviewer(mode: str) -> tuple[str, int]:
-    """What the reviewer of a mode gets as its prompt: the instructions the mode file quotes, else the whole file."""
+    """What the reviewer of a mode follows: the instructions the mode file quotes (the reviewer agent reads them through
+    tools/review-instructions.sh; a generic sub-agent gets them pasted), else the whole file."""
     path = f"skills/review-standards/modes/{mode}.md"
     quoted = re.search(r'these instructions: "(.*?)"\n', text(path), re.S)
     if quoted:
@@ -207,7 +208,7 @@ def steps() -> list[tuple[str, str, list[tuple[str, int]], int]]:
         ),
         ("agent", "1a designer", [agent("designer"), *skills("ui-design", "ux-heuristics"), one(DESIGN + "accessibility.md"), one(DESIGN + "responsive.md")], 1),
         ("agent", "1b contract", [agent("contract"), *skills("backend-request-response", "backend-error-validation")], 1),
-        ("agent", "1c handoff reviewer", [reviewer("handoff"), *skills("backend-request-response", "backend-error-validation", "ux-heuristics")], 1),
+        ("agent", "1c handoff reviewer", [agent("reviewer"), reviewer("handoff"), *skills("backend-request-response", "backend-error-validation", "ux-heuristics")], 1),
         (
             "main",
             "2 /plan-be, then the run after approval",
@@ -223,8 +224,8 @@ def steps() -> list[tuple[str, str, list[tuple[str, int]], int]]:
         ),
         ("agent", "2a database task", [agent("database"), *skills(*table_skills), one("skills/database-design/references/scaling.md", "the agent file names it")], 1),
         ("agent", "2b backend slice", [agent("backend"), *skills(*slice_skills)], 2),
-        ("agent", "2c reviewer of the database task", [reviewer("code"), *checklists(*table_skills), *skills("ponytail-review")], 1),
-        ("agent", "2d reviewer of one backend slice", [reviewer("code"), *checklists(*slice_skills), *skills("ponytail-review")], 1),
+        ("agent", "2c reviewer of the database task", [agent("reviewer"), reviewer("code"), *checklists(*table_skills), *skills("ponytail-review")], 1),
+        ("agent", "2d reviewer of one backend slice", [agent("reviewer"), reviewer("code"), *checklists(*slice_skills), *skills("ponytail-review")], 1),
         (
             "main",
             "3 /plan-fe",
@@ -238,8 +239,8 @@ def steps() -> list[tuple[str, str, list[tuple[str, int]], int]]:
             2,
         ),
         ("agent", "3b frontend Wiring + build task", [agent("frontend"), *skills("frontend-standard", "nextjs-standard", "frontend-ui", "tanstack-query")], 1),
-        ("agent", "4a final reviewer, backend role", [reviewer("code"), *checklists(*backend_union), *skills("ponytail-review")], 1),
-        ("agent", "4b final reviewer, frontend role", [reviewer("code"), mode_step("code", "4i"), *checklists(*screen_skills), *skills("ponytail-review")], 1),
+        ("agent", "4a final reviewer, backend role", [agent("reviewer"), reviewer("code"), *checklists(*backend_union), *skills("ponytail-review")], 1),
+        ("agent", "4b final reviewer, frontend role", [agent("reviewer"), reviewer("code"), mode_step("code", "4i"), *checklists(*screen_skills), *skills("ponytail-review")], 1),
     ]
 
 

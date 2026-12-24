@@ -14,7 +14,7 @@ Read this when a plan command writes tasks and before you launch any sub-agent. 
 
 The agents themselves say `model: inherit`, so an agent launched with no `model` runs on this chat's model. That is what `inherit` relies on, and why every other case must pass the model of the task's line.
 
-A stage maps to agents like this: `brief` is `designer` and `contract`; `coding` is `database`, `backend`, `frontend`, `mobile` and `desktop`; `review` is every `/review-standards` reviewer.
+A stage maps to agents like this: `brief` is `designer` and `contract`; `coding` is `database`, `backend`, `frontend`, `mobile` and `desktop`; `review` is every `/review-standards` reviewer (the `reviewer` agent on Claude Code).
 
 ## 2. The table (`auto`)
 
@@ -54,7 +54,7 @@ Hosts other than Claude Code use their own model names: map `sonnet` to the host
 
 ## 4. The hook that enforces it (Claude Code)
 
-`hooks/agent-model.mjs` runs before every sub-agent launch, so the model does not depend on you remembering §3. It acts only on this plugin's agents (`arnfar-workflow:<name>`) and on a `/review-standards` reviewer (a launch whose prompt names `review-standards/modes/handoff.md`, `code.md`, `security.md` or `ux.md`). Everything else, Arnfar platform mode and a stage set to `inherit` pass untouched.
+`hooks/agent-model.mjs` runs before every sub-agent launch, so the model does not depend on you remembering §3. It acts only on this plugin's agents (`arnfar-workflow:<name>`) and on a `/review-standards` reviewer (the `reviewer` agent, or any launch whose prompt names `review-standards/modes/handoff.md`, `code.md`, `security.md` or `ux.md`). Everything else, Arnfar platform mode and a stage set to `inherit` pass untouched.
 
 | The launch has | The hook does |
 |---|---|

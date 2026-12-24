@@ -13,6 +13,8 @@ Run the `Execution` line of the plan header: `inline` only for light mode, or a 
 | `plan-mobile` | `mobile` | Set `status: approved` on `00-brief.md` before the first launch. |
 | `plan-desktop` | `desktop` | Set `status: approved` on `00-brief.md` before the first launch. |
 
+**Context, at launch.** When this chat also held the planning (a Grill, several plans, a long design or contract discussion), `<plugin-root>/skills/agent-workflow/references/context.md` section 3 has the one line to say before the first launch; section 4 is how a new session, or this one after a context summary, picks the run up from the files.
+
 **Work board, at launch.** Claim the feature's paths before the first launch, once per touched repo: `bash <plugin-root>/tools/work-board.sh claim <repo> <feature> --title "<feature>" <the folders and files of the plans>`, with `--session <name>` when this session has a name. No other session may be there, and the run still claims: a session cannot know that it is the only one, and `work-board.sh list <repo> --brief` shows what others hold. Exit 5 is an overlap: ask the question of the skill `work-board` section 3 and launch nothing in that repo until the person has answered.
 
 ## 2. Read the plan task by task

@@ -54,7 +54,7 @@ Plan review (`/review-standards plan`) rejects an unknown id, a cycle and a last
 
 ## 4. The dispatch loop
 
-Run it from the main chat. Keep a small board in the chat (`ready`, `running`, `done`, `blocked`) and update it after every event; do not write it to a file.
+Run it from the main chat. Keep a small board in the chat (`ready`, `running`, `done`, `blocked`, and the agent id of each launch) and update it after every event; do not write it to a file. When a context summary or a new session has lost it, build it again from the files: `<plugin-root>/skills/agent-workflow/references/context.md` section 4.
 
 1. **Start.** Every `02-contract.md` and `01-design.md` the tasks need is `approved`. Read each plan's task ids and `depends-on:` lines once: `rg -n '^- task:|^  id:|^  depends-on:|^  agent:|^  files:' <handoff folder>/plan-*.md`.
 2. **Ready set.** A task is ready when every `depends-on` item is done and its area has no running writer. A task is **done** when its agent reported, its `verify:` passed, its `review: yes` gate passed, and its own `## Task N` section of the done file has no `Contract change request` or `Schema change request` other than `none` that is still `Accepted: no`; with such a request it is **blocked**, and so is every task that depends on it. It stays blocked after the request is accepted, until its own agent has been resumed, has written a `### Fix round` under that section and its `verify:` has passed again (step 5). A request under another task's section does not block this one. Order the ready set: `database` tasks first, then the task on the longest chain of dependants, then plan order.

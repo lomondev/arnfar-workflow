@@ -687,3 +687,72 @@ Kept as it was, on purpose: `/tracker-reset` forgets the agents and workflows th
 - **`/tracker-reset` during running work.** Kept as the way out (above). Keeping the two lists on reset would make a wrong hold last its three hours. It also empties the error list; a reset that keeps the open errors is the other choice.
 - **A command in the background.** Holds nothing today. The other choice is to hold on it with a short bound, which delays the batch behind every dev server.
 - **An installed copy.** A session runs the copy that is installed. A copy of the mod older than 0.5.0 keeps the old behaviour, and the answer of `resolve_error` that 2.1.355 refuses, until it is updated and the session reloaded.
+
+### 2026-12-24 release 0.18.0 (context and sub-agents against the Claude Code best practices)
+
+Source: the best-practices page of Claude Code and its sub-agent, skill and hook references, read on 2026-12-24 through a fetch agent. Each page was longer than one fetch returns; the first 40,000 characters of each came back as text and the rest as a summary, except the hook reference, which was read to about 200,000 of its 308,000 characters. A fact that rests on a summary is marked so in `docs/hosts.md`. The plugin was then read against them: the seven agent files, the session rule, the review modes, the files that launch agents, the hooks and the size checks. One session did the reading and the changes; no second reviewer read the result. Nothing in `~/arnfar-erp-platform` was opened, and the six files held back on the owner's word (`docs/archive/plan-wave2.md` and the skills `frontend-i18n`, `project-profile`, `project-scaffold`, `motion-audit`, `expo-app`) are byte-identical.
+
+What was added is in `CHANGELOG.md`.
+
+#### The practices, and where the plugin stood
+
+| Practice (the page's point) | The plugin before | Result |
+|---|---|---|
+| A reviewer with a fresh context that did not watch the work being written | every review mode launched a new sub-agent, never the writer | kept |
+| Limit a sub-agent's tools in its file: the host holds the limit, a prompt does not | the seven writing agents each had a `tools:` or `disallowedTools:` line (0.16.0). The reviewer was the host's generic agent with every tool, told `Do not edit any file` | changed: the `reviewer` agent |
+| A sub-agent sends its own requests, and what the main chat writes into a launch is its own output and stays in its context | the main chat pasted the reviewer instructions of the mode into every reviewer prompt (2,871 to 6,964 characters, 10,094 for a code review with steps 4m, 4i and 4d) | changed: the reviewer reads them through `tools/review-instructions.sh` |
+| Ask a sub-agent for a short answer in a fixed shape | every agent file fixes the report shape; reviews are capped (speed rule 3) | kept; `context.md` section 2 adds the rule for a launch that is not one of this plugin's agents |
+| Use a search agent for a wide lookup, so the files it reads stay out of the main chat | `models.md` had the row (lookups before planning: this chat or a read-only search agent on `haiku` or `sonnet`); nothing said when, or what to ask back | changed: `context.md` section 2, and a row in each tool-mapping file |
+| Keep what is always loaded short; put procedures in skills that load when needed | the session rule is two hook texts of at most 10,000 characters, with the detail in ten reference files; stack skills are read by path, by the agent that needs them | kept. The rule grew by 314 characters (the `Context` rule and the reviewer's name) |
+| A summary of a long conversation loses detail: say what it must keep, and keep state in files | handoff files hold the feature; the board of a run and the agent ids are in the chat only, and no skill said how to go on without them (`docs/operating-guide.md` section 6 recorded that) | changed: `hooks/pre-compact.sh` and `context.md` sections 1 and 4 |
+| Start a new session between unrelated pieces of work | the plan files are written for a reader who did not see the planning, but nothing offered the new session | changed: `context.md` section 3 (one line before the first launch, never under `pipeline: once` or `auto`, never while agents run) |
+| A rule that must hold every time belongs in a hook, not in a prompt | the model of a launch is a hook (0.15.0). "A sub-agent never runs `git add`, `commit`, `push` or `tag`" is prompt text in every agent file | not changed: for the owner to decide (below) |
+| Give the work a way to check itself, and ask for the evidence | `verify:` per role, the scanners, the report's `Verification` line with the command and its result, the review gates | kept |
+| Run independent work side by side; one writer per set of files | `parallel.md` (areas, one writer per area, the cap), `work-board` for sessions | kept |
+
+#### Changed
+
+| Where | Problem | Fix | Check |
+|---|---|---|---|
+| `agents-src/reviewer.md` (new), `tools/build-hosts.sh` output | a reviewer could edit a file, start an agent or open a web page: only its prompt said no | an agent file with `disallowedTools: Write, Edit, NotebookEdit, Agent, Skill, Artifact, WebFetch, WebSearch, EnterWorktree, ExitWorktree`. A denylist, not an allowlist, so the browser tools of the ux mode stay | `reviewer-context.sh` 1; run on the host (below) |
+| `tools/review-instructions.sh` (new), the launch step of `modes/handoff.md`, `code.md`, `security.md`, `ux.md` | the instructions of a mode were written into each reviewer prompt by the main chat | the tool prints the text the mode file quotes, and the steps of the code mode named on an `Add:` line, with the real plugin folder. The quoted text stays in the mode file, in the same line, so the checks that read it (`review-checklists.sh`, `feature-cost.py`) read it as before. It reads only a path that ends in `review-standards/modes/<handoff, code, security or ux>.md` | `reviewer-context.sh` 2 and 3 (the four modes give the text their file quotes; a project's copy with CRLF line ends; exits 1 and 2) |
+| `skills/review-standards/SKILL.md` | "Put these in the reviewer's prompt" made the main chat write the speed rules too | the agent file carries rules 2, 3, 4 and 7; the sentence now keeps the pasted form for a generic sub-agent only | `reviewer-context.sh` 3 |
+| `hooks/agent-model.mjs` | a review was known only by the mode file named in its prompt | `arnfar-workflow:reviewer` is a review by its type as well | `reviewer-context.sh` 4 (with and without the line; raised from `sonnet`; kept on `opus`) |
+| `skills/agent-workflow/references/context.md` (new), `agent-workflow` section 4, `run-plan.md` section 1, `parallel.md` section 4 | no file said what a summary or a closed window loses, or how a session goes on from the files | the four sections of that file; the three others point to it | `reviewer-context.sh` 5 |
+| `hooks/pre-compact.sh` (new), `hooks/hooks.json` | a context summary was written with no word on the board or the agent ids | a fixed text of about 1,100 characters for the summary, only in a workspace of the workflow; always exit 0 | `reviewer-context.sh` 6; `hygiene.sh` (the hook is described in `SECURITY.md`) |
+| `claude-code-tools.md`, `codex-tools.md`, `cursor-tools.md`, `models.md` | named the generic agent for a review; no row for a wide lookup | the reviewer by its name on each host, with the pasted form where the agent files are not installed; the search agent row | `reviewer-context.sh` 3 |
+| `tools/feature-cost.py` | a reviewer launch did not count an agent file (it had none) | each of the five counts `agents/reviewer.md` | `tools.sh` (each launch under 45,000 characters: the largest is 36,500) |
+| `docs/operating-guide.md`, `tools/checks/operating-guide.sh` | the page said that no skill states how a new session picks the feature up | the row names `context.md` section 4 and says it was not run on a feature; the cost figure is 937,000 | `operating-guide.sh` |
+
+#### Run on the host (Claude Code 2.1.357, this account, `haiku`)
+
+Three `claude -p --plugin-dir <this repo>` sessions in a scratch workspace (an `AGENTS.md` with `repos:` and `models: { review: haiku }`, a brief with one rule, a contract with planted defects: a field with no type, a bare id, no error list, no `Who:` line). Cost as the sessions reported it: 0.016, 0.012 and 0.012 USD.
+- Session 1 launched `arnfar-workflow:reviewer` with the `Review mode:` line of the handoff mode and the three paths. In its first response the agent ran `bash <this repo>/tools/review-instructions.sh <this repo>/skills/review-standards/modes/handoff.md` together with the three reads (read from its transcript), then reported five `fix` items (each planted defect, and the rule of the brief with no error status), one `decision` item and what it had not checked.
+- Sessions 2 and 3 asked the agent for its tools only, before and after `WebFetch, WebSearch, EnterWorktree, ExitWorktree` were added to the denylist: `docs/hosts.md`, release 0.18.0, has both lists. Neither holds `Write`, `Edit`, `NotebookEdit`, `Agent` or `Skill`.
+
+#### Checks
+
+- `bash tools/health-check.sh` on macOS (bash 3.2.57, Claude Code 2.1.357): `RESULT: healthy`. Its lines: `OK: plugin checks passed (43 skills)`, 40 scripts parse, `shellcheck` with no warning in `tools/`, `hooks/` and `skills/*/scripts/`, both manifests valid (`claude plugin validate`), 156 work-tracker tests pass. `bash tools/build-hosts.sh --check`: up to date. Not run: `--live`, and Linux (CI runs on the push).
+- The new check file was run against the tree before the change (a copy of `HEAD` from `git archive` with only the check file added): it fails there on the missing agent, tool, reference file and hook, on the three tool-mapping files, on the rule files that do not yet point to `context.md`, and on the model hook, which gave no decision for `arnfar-workflow:reviewer` with a prompt that names no mode file.
+
+#### Not run, and so not shown to work
+
+- A review inside a real feature run with the `reviewer` agent, on the review model, and the code mode with an `Add:` line in a session. The sessions above ran the handoff mode on `haiku`.
+- Whether the main chat, told not to write the instructions into the prompt, in fact leaves them out, and whether review findings stay as good. The seeded-defect runs of 0.16.0 (`docs/operating-guide.md` section 9) used pasted instructions and a generic agent; they were not repeated.
+- `hooks/pre-compact.sh` in a session that reaches a summary: that the host adds the text, and that a summary keeps the lines it asks for.
+- Picking a feature up in a new session by `context.md` section 4.
+- Codex and Cursor: the `arnfar-reviewer` role files are generated and were not loaded by either host.
+- The eval suite. No case covers a review launch or a pick-up; the routing cases were not run again after the rule text grew by two sentences.
+
+#### For the owner to decide
+
+- **A hook that refuses git writes inside this plugin's agents.** The rule is prompt text today. The hook reference says a plugin's `PreToolUse` hook also runs for tool calls inside a sub-agent, that its input then carries `agent_type`, and that a handler with `"if": "Bash(git *)"` is started only for matching calls. A hook on that basis could refuse `git add`, `commit`, `push`, `tag` and `stash` for `arnfar-workflow:*` agents. Open before it is built: whether the `if` rule also matches a git command behind `cd <repo> &&` (if not, the hook must start for every shell call of every session), and the one case where a session started with `--agent` commits on purpose (`work-board/references/worktree.md`, exit 4).
+- **Preloading core skills through the `skills:` line of an agent file.** It would save the first read of `backend-standard` and `database-security` in every backend launch. It would also load them where a project has its own copy, which breaks "nearest copy wins", and on a resumed fix round. Not done.
+- **`user-invocable: false` on the stack skills.** The stack skills (the `backend-*`, `database-*` and `frontend-*` skills and the library skills such as `zod-schema`) are read by agents by path and seldom typed as a command; the skills reference says this line hides a skill from the `/` menu and leaves it loadable by the model. It is a change a user sees, so it is left to the owner.
+- **The session rule.** Part 2 with a `team:` block under a plugin folder of 250 characters is now 9,744 of 10,000 characters (9,430 before). The next addition to sections 4 to 7 must first move text to a reference file.
+- **A longer prompt cache for agents that are resumed.** The sub-agent reference lists `experimental: { cacheTtl: 1h }` for an agent file (a sub-agent's cache otherwise lasts five minutes, and a fix round resumes its writer after a review that often takes longer). It is marked experimental and was read from a summary of the page, so it is not set.
+- **The reviewer on Codex.** Its role file says `sandbox_mode = "workspace-write"`, because a rerun of `verify:` writes test output. `read-only` would hold the reviewer to its name and stop those reruns.
+
+#### Files above 95 percent of a size limit
+
+Unchanged from 0.17.0 but for one row: the session-start rule, part 2, with a `team:` block under a plugin folder of 250 characters, 9,744 of 10,000 characters (97.4 percent; it was 94.3). `HEADROOM_TABLE=1 bash tools/check-plugin.sh` prints the table.

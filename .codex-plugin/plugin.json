@@ -1,6 +1,6 @@
 {
   "name": "arnfar-workflow",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "description": "Arnfar agent workflow: plan skills (fe, be, mobile, desktop, contract), review gates (code, security, ux) and the stack skills they read.",
   "author": {
     "name": "Arnfar"

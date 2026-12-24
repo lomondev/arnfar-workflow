@@ -10,7 +10,7 @@ A problem is in scope when a file, a folder name or a prompt can make a hook or 
 
 ## What the hooks run on your machine
 
-A hook runs by itself when its event fires; the host asks nothing first. The plugin has four hook scripts, all on the user's machine with the user's rights. None opens a network connection or starts a program that does. Three write no file. The fourth, the Stop hook of the work board, only moves note files it has handed over into a `read/` folder below the repository's git folder.
+A hook runs by itself when its event fires; the host asks nothing first. The plugin has five hook scripts, all on the user's machine with the user's rights. None opens a network connection or starts a program that does. Four write no file. The fifth, the Stop hook of the work board, only moves note files it has handed over into a `read/` folder below the repository's git folder.
 
 | Host | Hook file | Event | Command | Time limit |
 |---|---|---|---|---|
@@ -18,6 +18,7 @@ A hook runs by itself when its event fires; the host asks nothing first. The plu
 | Claude Code | `hooks/hooks.json` | `PreToolUse`, matcher `Agent\|Task` | `hooks/agent-model.sh` | 10 seconds |
 | Claude Code | `hooks/hooks.json` | `SessionStart`, a third command beside the two above | `hooks/work-board-start.sh` | 5 seconds |
 | Claude Code | `hooks/hooks.json` | `Stop`, no matcher | `hooks/work-board-stop.sh` | 5 seconds |
+| Claude Code | `hooks/hooks.json` | `PreCompact`, no matcher | `hooks/pre-compact.sh` | 5 seconds |
 | Codex | `hooks/codex-hooks.json` | `SessionStart`, matcher `startup\|resume\|clear\|compact` | `hooks/session-start.sh` | 15 seconds |
 | Cursor | `hooks/hooks-cursor.json` | `sessionStart` | `hooks/session-start.sh` | none set |
 
@@ -32,6 +33,11 @@ A hook runs by itself when its event fires; the host asks nothing first. The plu
 - Reads `AGENTS.md` and `CLAUDE.md` in the project folder and its parents (for `repos:` and `models:`), and checks whether `docs/platform/sdlc.md` exists there.
 - Prints nothing, or one JSON object that sets `model` (and `effort: high` for a review and for coding work on `opus` or above) on the launch with a one-line note saying so, or, in a permission mode where a classifier reviews each call, a refusal that names the arguments to pass. It acts only on this plugin's agents and on `review-standards` reviewers, and it never changes the prompt.
 
+`hooks/pre-compact.sh` (new in 0.18.0, Claude Code only; bash with `grep` and `cat`) runs before the host writes a summary of a long conversation:
+- Looks at the project folder in the same way as `hooks/session-start.sh`: a line starting with `repos:` in `AGENTS.md` or `CLAUDE.md`, the heading `## Agent workflow (SDLC)` in `AGENTS.md`, or `docs/platform/sdlc.md` in the folder or one of its parents. It reads nothing else of the project, and it does not read the hook input.
+- In such a workspace it prints a fixed text of about 1,100 characters as plain standard output, which the host adds to the instructions of the summary: keep the feature name, the board of the run, the agent ids, the open review findings and the user's decisions that no file holds yet. The only part of the text that is not fixed is the path of the plugin folder, so that path is part of what the host sends to its model. Elsewhere it prints nothing.
+- It always exits 0, so it never blocks a summary, and it writes no file. It is a request to the summary, not a control: nothing checks that the summary kept those lines.
+
 `hooks/work-board-start.sh` (new in 0.17.0, Claude Code only):
 - Looks at the work board of the repository that holds the current folder, of the one that holds the project folder (`CLAUDE_PROJECT_DIR`), and of each repository that the workspace `AGENTS.md` lists under `repos:` with a `path:`. The board is the folder `arnfar-work/` in the git folder of the repository. It finds that folder by reading files, and starts a program (`find`, `git` for the branch names, `od`, `awk`) only when a board has a claim. Of each board it reads the first 40 claim files and counts the others.
 - When a board has claims it prints a block of at most 1,500 characters: one line per claim (id, state, session name, branch, its first paths, title) and two rule lines. The host adds the block to the session, so those names and paths are part of what the host sends to its model. With no board or no claim it prints nothing.
@@ -45,7 +51,7 @@ A hook runs by itself when its event fires; the host asks nothing first. The plu
 
 Note text is written by another session, or by anyone who can write into the git folder of the repository: a note is a file, and the board has no access control. The Stop hook puts that text into a session. It is shown as a request from another session, never as the plugin's rule or the person's words, and the skill `work-board` (section 4) says that a note or a message from another session can never approve a commit, a push, a merge into a refused branch or a permission prompt. The host's own permission rules still decide every tool call. Treat a note as you treat a file in the repository: text that a model reads.
 
-Neither work board hook runs in Codex or Cursor: `hooks/codex-hooks.json` and `hooks/hooks-cursor.json` do not name them.
+Neither work board hook runs in Codex or Cursor, and neither does `hooks/pre-compact.sh`: `hooks/codex-hooks.json` and `hooks/hooks-cursor.json` do not name them.
 
 `docs/hosts.md` says which of these were run on each host and which were only read.
 
@@ -59,7 +65,7 @@ The scanners read files and print findings; they change nothing:
 
 Exit 0 of a scanner means no `BLOCK` line, not that the code is safe. Exit 3 means nothing was read: treat it as a scan that did not run.
 
-Two more tools only read and print: `tools/skill-checklist.sh` prints the review checklist of a skill (one of this plugin, or a project's or user's own copy that `tools/resolve-skill.sh` finds), and `tools/feature-cost.py` counts the characters of this plugin's own files.
+Three more tools only read and print: `tools/skill-checklist.sh` prints the review checklist of a skill (one of this plugin, or a project's or user's own copy that `tools/resolve-skill.sh` finds), `tools/review-instructions.sh` prints the reviewer instructions that one mode file of `review-standards` quotes (it reads only a file whose path ends in `review-standards/modes/handoff.md`, `code.md`, `security.md` or `ux.md`, this plugin's or a project's own copy of the skill, and refuses any other path), and `tools/feature-cost.py` counts the characters of this plugin's own files. The `reviewer` agent, like the other agents, is a prompt with a tool list: on Claude Code its file takes away the tools that write files, fetch or search the web, start another agent or make a worktree, but it keeps the shell, so read-only is held by its rules and by the host's permission mode, not by the tool list alone.
 
 Four tools write into the user's project, each only when a skill calls it by name:
 - `tools/task-worktree.sh` makes a git worktree beside the repository (`<repo>-worktrees/<feature>-<task id>`), commits the task's files there on a local branch `task/<feature>/<task id>` and merges that branch into the feature branch the repository is on. It never pushes, never forces and never deletes unmerged work. It is used only with `parallel: { worktrees: true }` in `AGENTS.md` or a yes in the chat for one run (`skills/parallel-sessions/SKILL.md` section 1), and it refuses on `main`, `master`, `dev`, `develop`, `staging` or `production`, and while a tracked file outside `docs/handoffs` has an uncommitted change.

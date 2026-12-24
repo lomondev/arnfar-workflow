@@ -4,8 +4,9 @@
 // choice does not depend on the orchestrator remembering to pass it.
 //
 // It acts only on this plugin's agents (designer, contract, database, backend,
-// frontend, mobile, desktop) and on /review-standards reviewers (handoff, code, ux,
-// security), and only when the launch has no model or one below what the task needs.
+// frontend, mobile, desktop), on its reviewer agent and on any other launch that is a
+// /review-standards reviewer (handoff, code, ux, security: the prompt names the mode
+// file), and only when the launch has no model or one below what the task needs.
 // It never lowers a model, except to the one a `models:` line names for the stage.
 // Any doubt (unknown agent, unreadable input, platform mode, `inherit`) exits 0
 // with no output: the launch goes on exactly as it was written.
@@ -184,6 +185,8 @@ function isDeclaredFallback(text, given, want) {
 function agentOf(type, text) {
   const name = type.replace(/^arnfar-workflow:/, '')
   if (type.startsWith('arnfar-workflow:') && STAGE[name] !== undefined) return name
+  // The reviewer agent is a review whatever its prompt says: a launch that lost its `Review mode:` line still gets the review model.
+  if (type === 'arnfar-workflow:reviewer') return 'review'
   if (/review-standards\/modes\/(handoff|code|ux|security)\.md|\/(arnfar-workflow:)?review-standards (handoff|code|ux|security)\b/.test(text)) return 'review'
   return null
 }

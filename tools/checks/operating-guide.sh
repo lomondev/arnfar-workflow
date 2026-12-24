@@ -74,7 +74,7 @@ section `Migrations to run`
 `db-scan: allow <reason>` for `db-security-scan.sh`
 (exit 2)
 INFO installed copy: newest installed is <x>, this folder is <y>` |
-No skill states how a new session picks the feature up
+Since 0.18.0 a reference file states how a new session picks the feature up; it was not run on a feature
 the next pull request or push to `main`
 | `parallel: { integrate: <branch> }` |
 | `WORK_BOARD_STALE_HOURS` |

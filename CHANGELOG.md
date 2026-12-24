@@ -2,6 +2,26 @@
 
 What changed for a user of the plugin, newest first. A version is the `version` of the three manifests. While the version is 0.x, a MINOR release may change handoff file formats or plan fields and a PATCH release holds fixes only (`CONTRIBUTING.md`). The cause and the check of each fix are in `docs/maintenance.md`. This file starts at 0.10.0; earlier releases are in the git history only.
 
+## 0.18.0 (2026-12-24)
+
+The plugin read against the Claude Code best-practices page and the sub-agent, skill and hook references (`docs/maintenance.md`, release 0.18.0, has what was compared and what was left as it is). Three things changed: who reviews, what the main chat carries, and what a context summary keeps. No handoff file format and no plan field changed.
+
+### Added
+
+- `reviewer` agent (`agents-src/reviewer.md`, generated for the three hosts). The handoff, code, security and ux modes of `/review-standards` launch it in place of the host's generic agent. Its file takes away the tools that edit a file, fetch or search the web, start another agent or make a worktree, so on Claude Code a reviewer cannot edit even when a prompt forgets to forbid it; it keeps the shell (it runs `verify:` and the checklist commands) and the browser tools.
+- `tools/review-instructions.sh <mode file> [step ...]`: prints the instructions a review mode quotes for its reviewer, and the steps 4m, 4i and 4d of the code mode when named. The `reviewer` agent runs it in its first response. Before, the main chat wrote those instructions into every reviewer prompt: 2,900 to 6,900 characters of its own output for each launch (up to 10,100 for a code review with the three added steps), which then stayed in its context. The prompt is now the `Review mode:` line, an `Add:` line where the code mode needs one, and the brief. A host without the agent files still gets the instructions pasted, as before.
+- `skills/agent-workflow/references/context.md`: what the main chat holds and what the files hold, how to keep the main chat small (a wide lookup goes to a read-only search agent that returns `file:line` lines), when to offer a new session, and how a new session, or one after a context summary, picks a feature up from the files. Until now no skill stated that last part (`docs/operating-guide.md` section 6 said so).
+- `hooks/pre-compact.sh` (Claude Code, `PreCompact`): in a workspace of the workflow it asks the context summary to keep the feature name, the board of the run, the agent id of each launch, the open review findings and the user's decisions that no file holds yet. Elsewhere it prints nothing. `SECURITY.md` describes it.
+
+### Changed
+
+- `hooks/agent-model.mjs` knows a launch of `arnfar-workflow:reviewer` as a review by its type, so the review model is set even when the prompt has lost its `Review mode:` line. A generic launch whose prompt names a mode file is still a review.
+- `agent-workflow` section 4 has a `Context` rule (two sentences and a pointer to `context.md`); `run-plan.md` section 1 and `parallel.md` section 4 point to the same file. The board of a run now also lists the agent id of each launch.
+- The tool-mapping files of the three hosts name the reviewer and the search agent for a wide lookup.
+- `tools/feature-cost.py` counts the `reviewer` agent file in each reviewer launch: about 937,000 characters for the assumed feature (0.17.1: about 917,000; the file is about 3,650 characters and five launches load it, and the rule files that name it grew by about 2,600 in all). That is text the reviewers and the main chat read; the text the main chat no longer writes into reviewer prompts is output, which this tool does not count.
+
+Checked: `tools/check-plugin.sh` (new file `tools/checks/reviewer-context.sh`: the agent's tool lines, the tool on the four modes, on a project's copy of a mode file and on refused input, the launch step of each mode, the hook's decision for the reviewer, the context reference, the PreCompact hook on scratch workspaces), `tools/build-hosts.sh --check`, `claude plugin validate`. On Claude Code 2.1.357, three headless sessions on a scratch workspace: the reviewer agent was launched by its type, ran `tools/review-instructions.sh` with the path of its `Review mode:` line in its first response together with its reads, and reported the planted defects of a small contract in the report shape; asked for its tools it named `Bash`, `Read`, `ToolSearch` and one MCP tool, and no `Write`, `Edit`, `Agent`, `WebFetch` or `WebSearch`. Not run: a review inside a real feature run, the code mode with an `Add:` line in a session, the PreCompact hook in a session that reaches a summary, picking a feature up in a new session, Codex and Cursor, and the eval suite.
+
 ## 0.17.1 (2026-12-23)
 
 Ships the separate `work-tracker` mod in its version 0.5.0. The plugin's own skills, hooks, agents and tools are unchanged: its version is raised because every release has a number of its own (`CONTRIBUTING.md`, Versions). An install of the plugin alone changes in nothing but this number.
