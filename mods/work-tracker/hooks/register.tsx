@@ -102,9 +102,18 @@ const NO_MAP: MapInfo = { status: 'none', dir: '', areas: 0, files: 0, tokens: 0
 // work tree, and it tells git not to take a plain folder for a bare repository and to start no
 // file-system monitor (the config of such a folder could name a command).
 const MAP_FINGERPRINT_SH =
-  'r=$(cd "$2" && pwd -P) || exit 9; case "$(pwd -P)/" in "$r"/*) ;; *) exit 9 ;; esac; export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false; git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 9; { git ls-files -s -- . ":(exclude)$1"; echo ---; git diff --no-ext-diff --no-textconv -- . ":(exclude)$1"; echo ---; git ls-files -o --exclude-standard -- . ":(exclude)$1"; } | git hash-object --stdin'
+  'r=$(cd "$2" && pwd -P) || exit 9; case "$(pwd -P)/" in "$r"/*) ;; *) exit 9 ;; esac; export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false GIT_OPTIONAL_LOCKS=0; git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 9; { git ls-files -s -- . ":(exclude)$1"; echo ---; git diff-files -p --no-ext-diff --no-textconv -- . ":(exclude)$1"; echo ---; git ls-files -o --exclude-standard -- . ":(exclude)$1"; } | git hash-object --stdin'
 const projectMap = atom({ plugin: 'work-tracker', key: 'projectMap' } as const, NO_MAP, { shape: 'map-1' })
 const isMapBusy = atom({ plugin: 'work-tracker', key: 'isMapBusy' } as const, false)
+
+// `project-map.mjs check` answers with its exit code (3: the map is stale, 4: there is none) and one line that
+// starts with `MAP stale` or `MAP none`. That is an answer, like a failed `test -f`, not a fault to send back:
+// the skill project-map tells a session to run it before a lookup, and a stale map is the common case.
+// A line that ran a build after the check (`check ... || build ...`) and was refused, or failed part-way, is a fault.
+// Whether a line is such a check is judged by its commands (`isMapCheck`), not by the words it holds: a line
+// that also builds, or runs any other command that does more than read, is not one.
+const MAP_ANSWER_RE = /^MAP (stale|none)\b/m
+const MAP_FAULT_RE = /^(refused:|failed while writing)/m
 
 const AUTO_LABEL: Record<AutoFix, string> = { all: 'Auto-fix: all', checks: 'Auto-fix: checks', off: 'Auto-fix: off' }
 const AUTO_NEXT: Record<AutoFix, AutoFix> = { all: 'checks', checks: 'off', off: 'all' }
@@ -351,6 +360,23 @@ function isReadOnly(words: string[]): boolean {
   // `git remote -v` lists; `git remote -v remove origin` does not: nothing may follow the flag.
   if (head === 'git' && rest[0] === 'remote') return rest.length === 2 && rest[1] === '-v'
   return subs.has(rest[0] ?? '') || subs.has(`${rest[0] ?? ''} ${rest[1] ?? ''}`)
+}
+
+/**
+ * True when a shell line runs `project-map.mjs check` and, beside it, only commands that read
+ * (`cd /ws && node tools/project-map.mjs check .`). A line that also builds, or runs anything else, is not
+ * one: what fails there is a fault of that other command.
+ */
+function isMapCheck(command: string): boolean {
+  const parts = shellParts(command)
+  if (parts === null) return false
+  const isCheckPart = (words: string[]): boolean => {
+    let w = words
+    while (w.length > 0 && ASSIGN_RE.test(w[0] ?? '')) w = w.slice(1)
+    if (w[0] === 'node' || w[0] === 'bun') w = w.slice(1)
+    return /(^|\/)project-map\.mjs$/.test(w[0] ?? '') && w[1] === 'check'
+  }
+  return parts.some(isCheckPart) && parts.every(w => isCheckPart(w) || isReadOnly(w))
 }
 
 /** True when every command in a shell line is known to only read. Such a line runs no check, whatever it names. */
@@ -1176,6 +1202,21 @@ async function openInObsidian($: EngineInterface): Promise<void> {
   $.ui.toast(`Could not open Obsidian here. In Obsidian choose "Open folder as vault" and pick ${MAP_DIR}.`)
 }
 
+const MAP_REQUEST = 'Build or refresh the project map of this workspace (skill project-map of arnfar-workflow), then say what changed.'
+
+/**
+ * Puts the request for a map into the prompt box and sends nothing. What the person has typed there stays:
+ * the request goes after it (a fill with no mode replaces the draft). A box that takes no text (a dialog is
+ * open, or the session has no screen) is said in a toast, so the press is not silent.
+ */
+async function fillMapRequest($: EngineInterface): Promise<void> {
+  const box = await $.prompt.read().catch(() => ({ text: '', cursor: 0 }))
+  const r = await $.prompt
+    .fill(box.text.trim() === '' ? { text: MAP_REQUEST } : { text: `${box.text.endsWith('\n') ? '' : '\n'}${MAP_REQUEST}`, mode: 'append' })
+    .catch(() => null)
+  if (r === null || !r.isFilled) $.ui.toast('The prompt box took no text. Ask Claude to build the project map.')
+}
+
 async function openBoard($: EngineInterface): Promise<boolean> {
   const r = await $.ui.open({ id: BOARD, title: 'Work board' }).catch(() => null)
   return r?.isPlaced === true
@@ -1428,7 +1469,8 @@ export const register: Register = on => {
     // A failed check is never a probe. Else a probe is what the engine itself held read-only (`isReadOnly`, set
     // by the check its permissions use; an MCP server's own word is not taken) or what isLook knows to only read.
     const heldReadOnly = r.isReadOnly === true && !toolName.startsWith('mcp__')
-    const kind: ErrorKind = isCheck ? 'check' : heldReadOnly || isLook(command) ? 'probe' : 'error'
+    const isMapAnswer = isMapCheck(command) && MAP_ANSWER_RE.test(output) && !MAP_FAULT_RE.test(output)
+    const kind: ErrorKind = isCheck ? 'check' : heldReadOnly || isLook(command) || isMapAnswer ? 'probe' : 'error'
     const ms = (await $.clock.now()) - startedAt
     const errText = failed
       ? clip(isMasked ? output.slice(-400) : output !== '' ? output : 'failed', 140)
@@ -2117,10 +2159,7 @@ export const register: Register = on => {
     // (more than this box reads, or a path that is not inside the workspace) counts as not tested.
     const unknownRepos = map.repos.filter(r => r.isFresh === null).length + map.skipped + (map.repos.length === 0 ? 1 : 0)
     const mapState = staleRepos > 0 ? 'stale' : unknownRepos > 0 ? 'not checked' : 'fresh'
-    const askForMap = (): void =>
-      void $.prompt
-        .fill({ text: 'Build or refresh the project map of this workspace (skill project-map of arnfar-workflow), then say what changed.' })
-        .catch(() => undefined)
+    const askForMap = (): void => void fillMapRequest($).catch(() => undefined)
     const mapCol = (
       <Box flexDirection="column">
         {header(
@@ -2128,7 +2167,9 @@ export const register: Register = on => {
           map.status === 'ready' ? `${map.areas} area${map.areas === 1 ? '' : 's'} · ${map.files} file${map.files === 1 ? '' : 's'}` : 'project map',
           <Button key="map-refresh" label={mapBusy ? 'Reading…' : 'Refresh'} plain dimColor onPress={() => void refreshMap($).catch(() => undefined)} />,
         )}
-        {map.status === 'none' ? (
+        {/* While a read runs, "no map" is not known yet: the atom starts as `none`. */}
+        {map.status === 'none' && mapBusy ? <Text size="footnote" dimColor>Reading the project map…</Text> : null}
+        {map.status === 'none' && !mapBusy ? (
           <Box flexDirection="column">
             <Text size="footnote" dimColor wrap="wrap" maxLines={3}>{`No project map in ${MAP_DIR} yet. A map lets Claude read one short index before it opens files.`}</Text>
             <Box flexDirection="row" gap="sm">

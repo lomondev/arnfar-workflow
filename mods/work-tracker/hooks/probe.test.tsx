@@ -298,3 +298,92 @@ test('a failed check is not closed by a passing command that only names it', asy
   expect(await band(/^no open errors$/)).toBe('no open errors')
   expect(await band(/^\d+✓$/)).toBe('2✓')
 })
+
+// 0.6.1. The skill project-map of arnfar-workflow tells a session to run `project-map.mjs check` before a lookup
+// over many files. Exit 3 (the map is stale) and exit 4 (there is none) are its answers, and the session then
+// builds or goes on without a map: nothing runs `check` a second time, so as an error it stayed open and cost
+// one more turn for every request on a stale map.
+const MAP_ANSWERS: Record<string, string> = {
+  'node /p/arnfar-workflow/tools/project-map.mjs check /ws': 'Exit code 3\nFRESH backend (api)\nSTALE frontend (web)\nMAP stale: run build',
+  'node "/p/arnfar workflow/tools/project-map.mjs" check /ws --out /tmp/m': 'Exit code 4\nMAP none: no map at /tmp/m/map.json',
+  'cd /ws && bun ../p/tools/project-map.mjs check .': 'Exit code 3\nMAP stale: /ws/docs/map/map.json was written by another version of this tool',
+}
+/** The same tool, and no answer about the map: these stay errors. */
+const MAP_FAULTS: Record<string, string> = {
+  // `check` refused: the out folder is a link (exit 1).
+  'node /p/arnfar-workflow/tools/project-map.mjs check /ws': 'Exit code 1\nrefused: /ws/docs/map is a link, and the map is written into a real folder only. Nothing was written.',
+  // A build that was refused, and one that failed part-way.
+  'node /p/arnfar-workflow/tools/project-map.mjs build /ws': 'Exit code 1\nrefused: /ws/docs/map/MAP.md was not written by this tool (move it away, or pass --out). Nothing was written.',
+  'node /p/arnfar-workflow/tools/project-map.mjs build /ws --out /full': 'Exit code 5\nfailed while writing /full/MAP.md: ENOSPC. The map is incomplete: fix the cause and build again.',
+  // One line that checks and then builds: the check answered stale, and the build was refused.
+  'node /p/x/project-map.mjs check /ws || node /p/x/project-map.mjs build /ws': 'Exit code 1\nSTALE repo (.)\nMAP stale: run build\nrefused: /ws/docs/map/MAP.md was not written by this tool (move it away, or pass --out). Nothing was written.',
+  // A usage error of the tool (exit 2).
+  'node /p/x/project-map.mjs check /ws --bogus': 'Exit code 2\nunknown option --bogus',
+  // One line that checks and then runs something else that fails: the fault of that other command.
+  'node /p/x/project-map.mjs check /ws || node /p/x/project-map.mjs build /ws --out .': 'Exit code 2\nSTALE repo (.)\nMAP stale: run build\n--out must be a folder of its own: not the workspace, and not a folder above it',
+  'node /p/x/project-map.mjs check /ws || node /p/x/project-map.mjs build /ws --max-files 9': "Exit code 1\nSTALE repo (.)\nMAP stale: run build\nfile:///p/x/project-map.mjs:741\nTypeError: Cannot read properties of undefined (reading 'path')",
+  'node /p/x/project-map.mjs check /ws; node scripts/seed.mjs': 'Exit code 1\nSTALE repo (.)\nMAP stale: run build\nError: connect ECONNREFUSED 127.0.0.1:5432',
+  'node /p/x/project-map.mjs check /ws; rm -r /ws/build/out': 'Exit code 1\nMAP none: no map at /ws/docs/map/map.json\nrm: /ws/build/out: No such file or directory',
+  // Two checks on one line: the first answered stale, the second was refused.
+  'node /p/x/project-map.mjs check /a; node /p/x/project-map.mjs check /b': 'Exit code 1\nSTALE repo (.)\nMAP stale: run build\nrefused: /b/docs/map is a link, and the map is written into a real folder only. Nothing was written.',
+  // Another command whose output only quotes the answer, and one that is handed the tool as an argument.
+  'node scripts/deploy.mjs check': 'Exit code 3\nMAP stale: run build',
+  'node scripts/with-env.mjs tools/project-map.mjs check /ws': 'Exit code 3\nSTALE repo (.)\nMAP stale: run build',
+}
+// A line is judged by its commands, not by the words it holds. Each of these holds the words `project-map.mjs check`
+// and prints a `MAP stale` or `MAP none` line, and what failed is another command of the line: one test a case,
+// and each fails when the words alone make a probe.
+const MAP_BESIDE: Record<string, Record<string, string>> = {
+  'checks, then builds on the same line, and the build ends with a usage error': {
+    'cd /ws && node tools/project-map.mjs check . || node tools/project-map.mjs build . --out ..': 'Exit code 2\nSTALE repo (.)\nMAP stale: run build\n--out must be a folder of its own: not the workspace, and not a folder above it',
+  },
+  'checks, then builds on the same line, and the build crashes': {
+    'bun /p/x/project-map.mjs check /ws || bun /p/x/project-map.mjs build /ws': "Exit code 1\nMAP none: no map at /ws/docs/map/map.json\nfile:///p/x/project-map.mjs:812\nTypeError: Cannot read properties of undefined (reading 'areas')",
+  },
+  'checks, and another command after it fails': {
+    'node /p/x/project-map.mjs check /ws; node scripts/migrate.mjs': 'Exit code 1\nSTALE backend (api)\nMAP stale: run build\nError: relation "orders" does not exist',
+  },
+  'is only named by an echo, and the command after it fails': {
+    'echo project-map.mjs check; node scripts/deploy.mjs': 'Exit code 3\nMAP stale: run build',
+  },
+}
+
+type MapCase = readonly [name: string, table: Record<string, string>, open: number]
+const MAP_CASES: MapCase[] = [
+  ['answers stale or no map: a probe, closed at once and never sent', MAP_ANSWERS, 0],
+  ['is refused, or a build fails: an open error, sent', MAP_FAULTS, Object.keys(MAP_FAULTS).length],
+  ...Object.entries(MAP_BESIDE).map(([name, table]): MapCase => [`${name}: an open error, sent`, table, 1]),
+]
+
+for (const [name, table, open] of MAP_CASES) {
+  test(`project-map.mjs that ${name}`, async ($, on) => {
+    let now = 1_000
+    const prompts: string[] = []
+    on('session.surfaces', () => ({ value: ['terminal'] }))
+    on('clock.now', () => ({ value: (now += 500) }))
+    on('session.cwd', () => ({ value: '/ws' }))
+    on('session.usage', () => ({ value: SESSION_USAGE }))
+    on('process.run', () => ({ value: RUN }))
+    on('ui.toast', () => ({ value: undefined }))
+    on('turn.start', (_, e) => ({ turnId: e.turnId }))
+    on('turn.complete', () => ({ text: '' }))
+    on('prompt.submit', (_, e) => {
+      prompts.push(e.text)
+      return { text: e.text }
+    })
+    on('tool.call', (_, e) => ({ result: {}, isError: true, text: table[(e as { command?: string }).command ?? ''] ?? 'Exit code 1' }))
+
+    await $.turn.start({ text: 'where is the order total computed?', turnId: 'm1' })
+    for (const [i, command] of Object.keys(table).entries()) {
+      await $.tool.call({ tool: 'Bash', command, description: `Map ${i}`, tool_use_id: `map-${i}` })
+    }
+    await $.turn.complete({ answer: 'It is in src/orders/total.ts.', durationMs: 10, isAborted: false, reason: 'answer', turnId: 'm1', usage: USAGE })
+
+    const ui = await $.ui.mount({ ...BOARD, surface: 'desktop' })
+    expect((await ui.find({ type: 'Text', text: /^ERRORS · / }))?.text).toBe(open === 0 ? 'ERRORS · NONE OPEN' : `ERRORS · ${open} OPEN`)
+    if (open === 0) expect((await ui.find({ type: 'Text', text: /probe, not sent/ }))?.text).toContain('probe')
+    await ui.unmount()
+    expect(prompts.length).toBe(open === 0 ? 0 : 1)
+    for (let i = 0; i < open; i++) expect(prompts[0]).toContain(`id: map-${i}`)
+  })
+}

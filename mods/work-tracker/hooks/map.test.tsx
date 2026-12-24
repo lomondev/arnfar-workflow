@@ -21,7 +21,7 @@ const ok = (stdout: string) => ({ value: { ...RUN, exitCode: 0, stdout } })
 
 // The line project-map.mjs hashes a repo with. The mod must run the very same one, or a fresh map reads as stale.
 const FINGERPRINT_SH =
-  'r=$(cd "$2" && pwd -P) || exit 9; case "$(pwd -P)/" in "$r"/*) ;; *) exit 9 ;; esac; export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false; git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 9; { git ls-files -s -- . ":(exclude)$1"; echo ---; git diff --no-ext-diff --no-textconv -- . ":(exclude)$1"; echo ---; git ls-files -o --exclude-standard -- . ":(exclude)$1"; } | git hash-object --stdin'
+  'r=$(cd "$2" && pwd -P) || exit 9; case "$(pwd -P)/" in "$r"/*) ;; *) exit 9 ;; esac; export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false GIT_OPTIONAL_LOCKS=0; git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 9; { git ls-files -s -- . ":(exclude)$1"; echo ---; git diff-files -p --no-ext-diff --no-textconv -- . ":(exclude)$1"; echo ---; git ls-files -o --exclude-standard -- . ":(exclude)$1"; } | git hash-object --stdin'
 
 const FRESH = 'a'.repeat(40)
 const OTHER = 'b'.repeat(40)
@@ -59,7 +59,9 @@ const MAP = {
 }
 
 type Call = { argv: readonly string[]; cwd: string | undefined }
-type World = { calls: Call[]; reads: string[]; fills: string[]; toasts: string[]; settle: () => Promise<void> }
+type World = { calls: Call[]; reads: string[]; fills: string[]; fillModes: string[]; toasts: string[]; settle: () => Promise<void> }
+/** The prompt box of the session: what the person has typed, and whether it takes a fill (not under a dialog). `hold` keeps the read of map.json waiting. */
+type Box = { draft?: string; isFilled?: boolean; hold?: Promise<void> }
 
 /** The engine under the mod: a workspace `/ws` (a git repo) whose map.json is `text`, or has none when it is null. */
 function workspace(
@@ -68,10 +70,12 @@ function workspace(
   hashOf: (cwd: string) => string,
   cwd = '/ws',
   canOpen = true,
+  box: Box = {},
 ): World {
   const calls: Call[] = []
   const reads: string[] = []
   const fills: string[] = []
+  const fillModes: string[] = []
   const toasts: string[] = []
   // The map is read by work nobody awaits (`void refreshMap`): the clock's settle lets it run to its end.
   const clock = mock.clock(on)
@@ -84,11 +88,14 @@ function workspace(
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('command.run', () => ({ text: '' }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('prompt.read', () => ({ value: { text: box.draft ?? '', cursor: (box.draft ?? '').length } }))
   on('prompt.fill', (_, e) => {
     fills.push(e.text)
-    return { isFilled: true, text: e.text, cursor: e.text.length }
+    fillModes.push(e.mode)
+    return { isFilled: box.isFilled ?? true, text: e.text, cursor: e.text.length }
   })
-  on('fs.read', (_, e) => {
+  on('fs.read', async (_, e) => {
+    if (box.hold !== undefined) await box.hold
     reads.push(e.path)
     if (text !== null && e.path === '/ws/docs/map/map.json') return { value: text }
     throw new Error('ENOENT')
@@ -101,7 +108,7 @@ function workspace(
     if (e.argv[0] === 'open' && canOpen) return ok('')
     return { value: RUN }
   })
-  return { calls, reads, fills, toasts, settle: () => clock.settle() }
+  return { calls, reads, fills, fillModes, toasts, settle: () => clock.settle() }
 }
 
 /** `/board`, as a person types it, and the read of the map it starts run to its end. */
@@ -312,5 +319,76 @@ test('the map is read again when a main turn ends', async ($, on) => {
   })
   await w.settle()
   expect((await ui.find({ type: 'Text', text: /index ~310/ }))?.text).toContain('stale')
+  await ui.unmount()
+})
+
+// Added in 0.6.1, after the review of 0.6.0. The first two are reads the README names that had no test: a
+// change that removed one failed nothing.
+test('session start alone reads the map: no /board, no turn', async ($, on) => {
+  const w = workspace(on, JSON.stringify(MAP), () => FRESH)
+  await $.session.start({ cwd: '/ws', surface: null, isInteractive: false })
+  await w.settle()
+  expect(w.reads).toContain('/ws/docs/map/map.json')
+  expect(w.calls.filter(c => c.argv[0] === 'sh').map(c => c.cwd)).toEqual(['/ws/api', '/ws/web'])
+})
+
+test('a press on Refresh reads the map again', async ($, on) => {
+  const w = workspace(on, JSON.stringify(MAP), () => FRESH)
+  await openBoard($, w)
+  const before = w.calls.filter(c => c.argv[0] === 'sh').length
+  const ui = await $.ui.mount({ ...BOARD, surface: 'desktop' })
+  await ui.press({ key: 'map-refresh' })
+  await w.settle()
+  expect(w.calls.filter(c => c.argv[0] === 'sh').length).toBe(before + 2)
+  await ui.unmount()
+})
+
+// Build map and Rebuild map put a request into the prompt box. A fill with no mode replaces the draft: what the
+// person had typed was lost. Now the request goes after it, and a box that takes no text is said in a toast.
+for (const [name, text, press] of [
+  ['Build map, no map yet', null, 'Build map'],
+  ['Rebuild map, a stale map', JSON.stringify(MAP), 'Rebuild map'],
+] as const) {
+  test(`${name}: a typed draft is kept and the request goes after it`, async ($, on) => {
+    const w = workspace(on, text, () => OTHER, '/ws', true, { draft: 'half a thought' })
+    await openBoard($, w)
+    const ui = await $.ui.mount({ ...BOARD, surface: 'desktop' })
+    expect(await ui.find({ type: 'Button', key: 'map-build', text: press })).toBeTruthy()
+    await ui.press({ key: 'map-build' })
+    await ui.unmount()
+    expect(w.fillModes).toEqual(['append'])
+    expect(w.fills[0]?.startsWith('\nBuild or refresh the project map')).toBe(true)
+    expect(w.toasts).toEqual([])
+  })
+}
+
+test('Build map with an empty prompt box fills it, and a box that takes no text is said in a toast', async ($, on) => {
+  const w = workspace(on, null, () => FRESH, '/ws', true, { draft: '  ', isFilled: false })
+  await openBoard($, w)
+  const ui = await $.ui.mount({ ...BOARD, surface: 'desktop' })
+  await ui.press({ key: 'map-build' })
+  await ui.unmount()
+  // Only blanks in the box: nothing of the person's to keep, so the request replaces them.
+  expect(w.fillModes).toEqual(['replace'])
+  expect(w.fills[0]?.startsWith('Build or refresh the project map')).toBe(true)
+  expect(w.toasts).toEqual(['The prompt box took no text. Ask Claude to build the project map.'])
+})
+
+// The atom starts as "no map". Until the first read has ended that is not known, so the box must not say it.
+test('while the first read of the map runs the box says so, and offers no build', async ($, on) => {
+  let release: () => void = () => undefined
+  const hold = new Promise<void>(done => {
+    release = done
+  })
+  const w = workspace(on, JSON.stringify(MAP), () => FRESH, '/ws', true, { hold })
+  await $.command.run({ command: 'board', args: '', origin: { kind: 'composer' }, presentation: SCREEN })
+  const ui = await $.ui.mount({ ...BOARD, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /^Reading the project map/ }))?.text).toContain('Reading the project map')
+  expect(await ui.find({ type: 'Text', text: /No project map in docs\/map yet/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'map-build' })).toBeFalsy()
+  release()
+  await w.settle()
+  expect(await ui.find({ type: 'Text', text: /^Reading the project map/ })).toBeFalsy()
+  expect((await ui.find({ type: 'Text', text: /index ~310/ }))?.text).toContain('fresh')
   await ui.unmount()
 })

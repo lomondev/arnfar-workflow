@@ -77,7 +77,7 @@ if command -v claude >/dev/null 2>&1; then
 else
   say SKIP "manifests" "no claude CLI on PATH"; say SKIP "work-tracker tests" "no claude CLI on PATH"
 fi
-command -v node >/dev/null 2>&1 || command -v bun >/dev/null 2>&1 || say FAIL "runtime" "neither node nor bun: the model hook and plan-graph.mjs do nothing here"
+command -v node >/dev/null 2>&1 || command -v bun >/dev/null 2>&1 || say FAIL "runtime" "neither node nor bun: the model hook, plan-graph.mjs and project-map.mjs do nothing here"
 
 # The installed copy. Claude Code keeps one folder per installed version, so a change released under a version
 # that is already installed never reaches that install: 0.15.0 was used for two commits and the second one

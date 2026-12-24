@@ -1,7 +1,7 @@
 # Operating guide
 
 For the person who supervises work this plugin does. You do not need to read the skills.
-Each claim names the file it comes from; paths start at the plugin folder. Written from the text of release 0.16.0; the work board parts from the text of 0.17.0; the review rules from the text of 0.19.0, which no session has run yet (section 9).
+Each claim names the file it comes from; paths start at the plugin folder. Written from the text of release 0.16.0; the work board parts from the text of 0.17.0; the review rules from the text of 0.19.0, which no session has run yet (section 9); the project map row of section 4 from the text of 0.20.1.
 Where this page and a skill differ, the skill is right: tell the maintainer.
 
 ## 1. What it is
@@ -179,6 +179,7 @@ What you approve can be read first. The brief, the design, the contract, every p
 | Installing a scanner or any tool | The scan installs none | `SECURITY.md`, "Scripts that run only when asked" |
 | Copying agent files into your home folder (Codex, Cursor) | Only with `--apply`; never overwrites a file, never edits `config.toml` | `README.md` Install |
 | Paid model requests from the health check | Only with `--live` | `SECURITY.md`; `tools/health-check.sh` header |
+| Building a project map (`<workspace>/docs/map`) | The first build in a workspace only on your request or your yes to one question, asked at most once in a session. A map that exists is built again with no question when files changed (in Arnfar platform mode only on your request; a map that git tracks only after the session asked). Ignoring or committing that folder is yours: the session does neither. No session has read a map yet (`docs/hosts.md`) | `skills/project-map/SKILL.md` section 2 |
 | Anything the host's own permission rules ask | Stays with the user | `skills/agent-workflow/references/pipeline.md` section 4 |
 
 Two things it does decide by itself, so you are not surprised:
@@ -333,7 +334,7 @@ Reading the results:
 - `SKIP live models: pass --live ...` is on every run without `--live`. It is not a fault (`tools/health-check.sh`).
 - `SKIP shellcheck`, `SKIP manifests` and `SKIP work-tracker tests` mean a tool is not installed (shellcheck, the `claude` CLI). Those checks did not run (`tools/health-check.sh`).
 - `SKIP installed copy` means the plugin is not installed from the `arnfar` marketplace on this machine. `INFO installed copy: newest installed is <x>, this folder is <y>` means the install is older or newer than the folder; section 6 says what follows and what to do (`tools/health-check.sh`).
-- `FAIL runtime` means neither `node` nor `bun` is there: the model hook and `tools/plan-graph.mjs` do nothing (`tools/health-check.sh`).
+- `FAIL runtime` means neither `node` nor `bun` is there: the model hook, `tools/plan-graph.mjs` and `tools/project-map.mjs` do nothing (`tools/health-check.sh`).
 - Any other `FAIL` line means this copy is broken. Do not start feature work on it; send the line to the maintainer. `FAIL plugin checks` is followed by the first `FAIL` lines of `tools/check-plugin.sh`, and command 2 prints all of them (`tools/health-check.sh` header).
 - To update the installed plugin run `claude plugin update arnfar-workflow@arnfar` and start a new session; to remove it, `claude plugin uninstall arnfar-workflow@arnfar` (`README.md` Install; the owner ran the update command once, for 0.17.1).
 - `bash tools/health-check.sh --live` also sends one small paid request per model alias and prints the model id that answered. Use it after a Claude Code update or on a schedule, not for a routine check (`docs/maintenance.md`, Health check).

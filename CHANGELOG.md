@@ -2,6 +2,63 @@
 
 What changed for a user of the plugin, newest first. A version is the `version` of the three manifests. While the version is 0.x, a MINOR release may change handoff file formats or plan fields and a PATCH release holds fixes only (`CONTRIBUTING.md`). The cause and the check of each fix are in `docs/maintenance.md`. This file starts at 0.10.0; earlier releases are in the git history only.
 
+## 0.20.1 (2026-12-25)
+
+Fixes for the project map of 0.20.0, found by an independent review after that release was pushed, and by three read-only checks of the fixes themselves (`docs/maintenance.md`, release 0.20.1: every finding, its fix and the check that holds it). Fixes only: no handoff file format and no plan field changed. It ships work-tracker 0.6.1.
+
+### What a note may hold
+
+- A credential could be copied into a note. The first line of any text file that looked like a comment was taken as its description, and the token line of an `.npmrc` starts with `//`; a `# KEY=...` line at the top of `prod.env` and a commented-out address in a YAML file were copied the same way. Now the first comment line is taken from code files only (TypeScript and JavaScript, Go, Rust, Python, SQL, shell). The cost: a `Dockerfile`, a `Makefile`, a YAML file and source in a language the tool reads no names from (Kotlin, Swift, Java, Ruby, PHP, C, C#, Dart, CSS) are listed with no description.
+- Only `.env` and `.env.<name>` were named without being read. Now a list of names is: `.env`, `.env.*`, `.env-*`, `*.env`, `.envrc`, `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.netrc`, `.pypirc`, `.curlrc`, `.wgetrc`, `.pgpass`, `.git-credentials`, `.htpasswd`, `id_rsa`, `id_dsa`, `id_ecdsa` and `id_ed25519` with any ending, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, in any letter case and at any depth.
+- A route was listed with its query string (`GET /v1/pay?api_key=...`), and every top-level key of a JSON file was listed, also one that is an e-mail address or a phone number. Now the query string is cut and only keys with the shape of a name are kept, the script names of a `package.json` among them (a command line written as a script name was listed whole).
+- A line break in a file name, a folder name or a JSON key started a new line in the note, so a name could add a heading or a link that the tool seemed to state. Now every name is written on one line, a note name holds no control character, and a backtick in a file name does not end its code span.
+- Still true, and now said in `SECURITY.md` and the skill: the first comment line of a code file is copied as text, and so are headings, names, the `description:` line of a markdown file's front matter (for an area's `README.md`, `SKILL.md`, `index.md` or `AGENTS.md` also into `MAP.md`) and the name of a `package.json`. The list above is a list of names, not a scan for secrets. Read the vault before you commit or share it.
+
+### Which files and repos are read
+
+- A workspace whose `repos:` block is in `CLAUDE.md`, or written in the short form `backend: ./api`, was mapped as one folder with no roles, although the hooks read both. Now the tool reads `AGENTS.md`, or `CLAUDE.md` when `AGENTS.md` has no `repos:` block, and both forms.
+- In a folder that is not under git, a repository below it was walked without its `.gitignore`: ignored files (`.npmrc`, build output, `ios/Pods`) were read and listed. Now a folder that holds a `.git` is listed by its own git. Unchanged, and now said in the skill and `SECURITY.md`: in a workspace that is itself a git repo, a submodule or another repository below it is one entry for git and is left out of the map, unless a role names it.
+- In a git repo, an untracked `node_modules`, `dist` or `.next` that `.gitignore` did not name yet was mapped, file by file. Now an untracked file under a dependency, build or cache folder is left out, as it already was outside git; a tracked file there is still mapped.
+- With no `repos:` block the role, and with it the folder of every note, was the name of the checkout folder, so a committed map was stale in every clone, worktree and CI checkout with another folder name, and a build there rewrote every note. Now the role is the fixed name `repo`. **For you:** the notes of such a workspace now live under `docs/map/repo/`. `check` says `the map names this repo after its folder, as 0.20.0 did`, and the next build writes the new notes and removes the old ones, and the old folder with them unless a note of your own is in it. The graph of such a vault loses its color until you delete `docs/map/.obsidian/graph.json` and build again: that file is written once, and it still names the old role.
+- A folder or file name longer than about 250 bytes ended a build with a stack trace after notes were already removed. Now a note name is cut to 60 letters, and a write that fails part-way ends with exit 5 and one line that says the map is incomplete. `check` leaves with 1 when the out folder is a link: that was so in 0.20.0 and is now written in the tool's header and the skill.
+- A top-level folder named `_index` lost its note in a role of more than 150 areas (the role's own index took the name). It now gets `_index~2`.
+- An empty file was listed as `~0 tokens, not read`. It is listed as `0 lines`.
+- The usage line now says that a relative `--out` is taken from the workspace, not from the folder the command runs in, and that a command with no workspace takes the current folder (it always did, and said nowhere).
+
+### Counts and links
+
+- The number after a link under `Uses` and `Used by` was labelled files and counted pairs of files, so three files that each import three files read as `9 files`. It now counts files of the area that uses the other one: `3 files`.
+- A folder path written in a doc that names a split folder with no note of its own (`src/features/`) was credited to the root files of the repo. It now gives no link.
+- A path in a markdown link (`[the guide](docs/guide.md)`), a path in brackets (`(src/main.py)`) and a folder path that ends in a bracket (`src/[id]`, `app/(shop)`) gave no link. They do now. A path after a shell variable (`"$root/skills/..."`) and a path with a letter outside ASCII are still not read.
+- A build took (folder paths written in files) times (areas) steps: about 4.5 seconds of processor time for 5,000 files in 500 areas with 40 folder paths a file, about 1.1 with the fix, the notes unchanged but for the counts above. The skill said `A build takes about a second`; it now says `A build of a few hundred files takes under a second`.
+- Corrections of what 0.20.0 said: `MAP.md` has every area on one line only up to 150 areas of a role (above that it lists folders, and `<role>/_index.md` lists every area); a child of `features`, `modules` and the like is an area of its own only when the folders above it were split (in a `src` of 40 files or fewer, `src/features` stays inside the area `src`); the graph has eight colors, set at the first build.
+
+### The freshness test
+
+- `check`, and the Map box of the mod at every session start and turn end, rewrote `.git/index` when a tracked file had a new change time and the same content: the line used `git diff`, which takes `index.lock` to refresh the index, and `SECURITY.md` said it changes no file. The line now uses `git diff-files -p`, and that sentence is true: checked on a scratch repo by the inode and the checksum of `.git/index`. For a repo with a submodule that alone was not enough: `git diff-files -p` starts `git status` inside the submodule, which wrote the submodule's own index again in the same way. The line also sets `GIT_OPTIONAL_LOCKS=0`, which stops that write (checked by the checksum of the submodule's index); a real change inside a submodule still makes the map stale. What makes a map stale is unchanged: a real edit, a new or removed untracked file name, and `git add` of a file that was already changed at the build.
+
+### The Map box and the tracker (work-tracker 0.6.1)
+
+- The tracker took the skill's own `project-map.mjs check` for a failed command when it answered stale (exit 3) or no map (exit 4), and sent it back to Claude as an error to resolve: one more turn for every request on a stale map. Such an answer is now a probe, closed at once and never sent. The line is judged by its commands and not by the words it holds: a refused build, a build that failed part-way, a usage error, and any line that runs a command that does more than read beside the check (a build, a script, an `rm`) are still errors.
+- `Build map` and `Rebuild map` replaced what you had typed in the prompt box. The request now goes after your draft, and a box that takes no text (a dialog is open) is said in a toast.
+- Before its first read had ended, the box said `No project map in docs/map yet` and offered `Build map`. It now says `Reading the project map…` while a read runs.
+- An installed work-tracker older than 0.6.1 keeps the old behaviour, the write to `.git/index` included, until it is updated on its own (`mods/work-tracker/README.md`, Update). Update both: with `diff.noprefix` or `diff.mnemonicPrefix` in the git config, a work-tracker 0.6.0 beside the tool of 0.20.1 shows a fresh map as stale while a tracked file has an uncommitted change. The plugin and the mod are two installs: updating one does not update the other, and an installed work-tracker older than 0.6.0 has no Map box at all.
+
+### The skill's rules
+
+- A no to `Build one in docs/map?` is kept for the session: the question is asked at most once in a session, and nothing is written for it.
+- A map that git tracks is not refreshed without a question (a refresh changes tracked files), and in Arnfar platform mode a stale map is built again only on your request: section 3 said `Stale: build` for both.
+- Never build into a work worktree or a task worktree: `tools/work-tree.sh sync` committed the map there and `integrate` merged it, or `sync` stopped with `OUTSIDE docs/map/...`. Read the map of the main checkout, or build with `--out` outside the worktree.
+- After a first build the session says in one line that `docs/map` is untracked and that ignoring or committing it is your step.
+
+### Documents
+
+- `docs/maintenance.md` has the change record that 0.20.0 was released without, and the record of this release. `docs/operating-guide.md` section 4 says when a session builds a map with no question. `SECURITY.md` says five tools write into your project (it said four), `README.md`, `CONTRIBUTING.md` and `tools/health-check.sh` name `tools/project-map.mjs` among what needs `node` or `bun`, and the mod's README says that `git add` alone reads as stale.
+
+Checked: `tools/check-plugin.sh` (`tools/checks/project-map.sh` has eleven new cases, new lines in four old ones and the new folder name in three more; each was run against a copy of the tool with its fix taken out and fails there), the mod's 185 tests under `claude plugin test` (12 new, each failing on a copy with its fix taken out), `tools/build-hosts.sh --check` and `tools/health-check.sh`, on macOS with Node 22.22, Bun 1.4.5 and git 2.55.
+
+Not run: a session that reads a map, the Map box on a screen, Obsidian itself, Linux, Node 18, a git older than 2.38, and a repo of more than 5,000 files (`docs/hosts.md`, Release 0.20.1).
+
 ## 0.20.0 (2026-12-24)
 
 A map of the project as an Obsidian vault, so that a session reads one short index before it opens files, and a person sees the same map as a graph. No handoff file format and no plan field changed.

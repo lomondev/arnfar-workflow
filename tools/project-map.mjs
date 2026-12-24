@@ -2,11 +2,13 @@
 // project-map.mjs: writes a map of a workspace as an Obsidian vault (markdown notes with wikilinks)
 // plus map.json for tools. An agent reads MAP.md, then one area note, then only the files it names.
 //
-//   node project-map.mjs build <workspace> [--out <dir>] [--max-files <n>] [--no-obsidian]
-//   node project-map.mjs check <workspace> [--out <dir>]
+//   node project-map.mjs build [<workspace>, default: the current folder] [--out <dir>] [--max-files <n>] [--no-obsidian]
+//   node project-map.mjs check [<workspace>, default: the current folder] [--out <dir>]
 //
 // build: exit 0; exit 1 when it refuses to write (a link in the out folder, a file there that it did not
-// write), and then nothing was written. check: exit 0 fresh, 3 stale, 4 no map. Usage error: exit 2.
+// write), and then nothing was written; exit 5 when a write failed part-way (the map is incomplete).
+// check: exit 0 fresh, 3 stale, 4 no map; exit 1 when the out folder is a link. Usage error: exit 2.
+// A relative --out is taken from the workspace, not from the folder the command runs in.
 // Reads files, runs git, writes only inside the out folder (default <workspace>/docs/map). No network.
 // Node 18+ or Bun. No dependency.
 import { execFileSync } from 'node:child_process'
@@ -35,8 +37,12 @@ const GIT_ENV = {
 // The freshness test of a git repo, run in the repo's folder. The work-tracker mod runs the same line: keep
 // the two equal. `$1` is the folder left out (the vault), `$2` the workspace: a folder that, with links
 // followed, lies outside the workspace is not tested (exit 9), and neither is one that is no work tree.
+// The diff is `git diff-files -p`, not `git diff`: `git diff` rewrites `.git/index` (it takes index.lock to
+// refresh the stat data) when a tracked file was touched and not changed, and this line must change no file.
+// GIT_OPTIONAL_LOCKS=0 holds the same for a submodule: for one, `git diff-files -p` starts `git status` inside
+// it, and that would write the submodule's index again after a touch.
 const FINGERPRINT_SH =
-  'r=$(cd "$2" && pwd -P) || exit 9; case "$(pwd -P)/" in "$r"/*) ;; *) exit 9 ;; esac; export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false; git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 9; { git ls-files -s -- . ":(exclude)$1"; echo ---; git diff --no-ext-diff --no-textconv -- . ":(exclude)$1"; echo ---; git ls-files -o --exclude-standard -- . ":(exclude)$1"; } | git hash-object --stdin'
+  'r=$(cd "$2" && pwd -P) || exit 9; case "$(pwd -P)/" in "$r"/*) ;; *) exit 9 ;; esac; export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false GIT_OPTIONAL_LOCKS=0; git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 9; { git ls-files -s -- . ":(exclude)$1"; echo ---; git diff-files -p --no-ext-diff --no-textconv -- . ":(exclude)$1"; echo ---; git ls-files -o --exclude-standard -- . ":(exclude)$1"; } | git hash-object --stdin'
 
 const ASSET_EXT = new Set(
   'png jpg jpeg gif webp avif ico icns bmp tiff svg pdf zip gz tgz bz2 xz 7z rar jar war woff woff2 ttf otf eot mp3 mp4 mov avi mkv wav ogg webm flac exe dll so dylib a o class pyc wasm bin dat db sqlite sqlite3 lockb psd ai sketch fig heic'.split(' '),
@@ -62,7 +68,10 @@ const posix = p => p.split(path.sep).join('/')
 const clip = (s, n) => (s.length <= n ? s : `${s.slice(0, n - 1).trimEnd()}…`)
 const fmtTok = n => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n))
 // A note name: no character a wikilink or a file name cannot hold, and no leading dot (Obsidian hides those).
-const safeSeg = s => s.replace(/[\[\]#^|:\\*?"<>]/g, '_').replace(/^\./, '_')
+// At most 60 letters: a name plus `.md` must fit the 255 bytes a file name can have, also in Lao or Thai.
+const safeSeg = s => [...s.replace(/[\[\]#^|:\\*?"<>\x00-\x1f\x7f]/g, '_').replace(/^\./, '_')].slice(0, 60).join('')
+// A line of a note is one line: a name read from a file or a folder cannot start a new one (a heading, a link).
+const oneLine = s => s.replace(/[\x00-\x1f\x7f\u2028\u2029]/g, ' ')
 const plain = s => s.replace(/[^\x20-\x7e]/g, '?')
 const lstat = p => {
   try {
@@ -78,7 +87,7 @@ const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 function parseArgs(argv) {
   const [cmd, ...rest] = argv
-  if (cmd !== 'build' && cmd !== 'check') die(2, 'usage: project-map.mjs build|check <workspace> [--out <dir>] [--max-files <n>] [--no-obsidian]')
+  if (cmd !== 'build' && cmd !== 'check') die(2, 'usage: project-map.mjs build|check [<workspace>, default: the current folder] [--out <dir, relative to the workspace>] [--max-files <n>] [--no-obsidian]')
   const o = { cmd, ws: null, out: null, maxFiles: 40, obsidian: true }
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]
@@ -146,15 +155,22 @@ function stripComment(l) {
 }
 
 /**
- * The roles of AGENTS.md (`repos:`), else the workspace as one repo. A role is left out, with a note that
+ * The roles of the profile (`repos:` in AGENTS.md, or in CLAUDE.md when AGENTS.md has no such block: the
+ * hooks pick the file the same way), else the workspace as one repo. A role is left out, with a note that
  * says why, when its line cannot be read, when it has no path, and when its folder is missing or lies
  * outside the workspace (links followed).
  */
 function readRepos(ws) {
   const found = []
   const notes = []
-  const file = path.join(ws, 'AGENTS.md')
-  if (fs.existsSync(file)) {
+  const file = ['AGENTS.md', 'CLAUDE.md'].map(n => path.join(ws, n)).find(p => {
+    try {
+      return /^repos:/m.test(fs.readFileSync(p, 'utf8'))
+    } catch {
+      return false
+    }
+  })
+  if (file !== undefined) {
     const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).map(l => stripComment(l).trimEnd())
     let i = lines.findIndex(l => l === 'repos:')
     if (i >= 0) {
@@ -184,6 +200,12 @@ function readRepos(ws) {
           const p = m[2].match(/(?:^|,)\s*path:\s*("[^"]*"|'[^']*'|[^,}]+)/)
           if (p) found.push({ role: m[1], path: unquote(p[1].trim()) })
           else notes.push(`${m[1]}: no path`)
+          continue
+        }
+        // the short form `backend: ./api` (hooks/work-board-start.sh reads it too)
+        m = l.match(/^\s+([A-Za-z][\w-]*):\s+([^\s{}[\]|>&*!][^{}]*)$/)
+        if (m) {
+          found.push({ role: m[1], path: unquote(m[2].trim()) })
           continue
         }
         m = l.match(/^\s+([A-Za-z][\w-]*):$/)
@@ -223,7 +245,9 @@ function readRepos(ws) {
     seen.add(role)
     repos.push({ role, path: posix(path.relative(ws, lex)) || '.', abs })
   }
-  if (repos.length === 0) repos.push({ role: safeRole(path.basename(ws)), path: '.', abs: ws })
+  // No role: one repo under a fixed name. The folder's own name differs between a clone, a worktree and CI,
+  // and a map that is committed would be stale, and rewritten whole, in each of them.
+  if (repos.length === 0) repos.push({ role: 'repo', path: '.', abs: ws })
   return { repos, notes: notes.map(plain) }
 }
 
@@ -240,11 +264,31 @@ function git(cwd, args) {
   }
 }
 
+/**
+ * The files git lists in a work tree: every tracked file, and each untracked file that git does not ignore
+ * and that lies in no dependency, build or cache folder (a `node_modules` that .gitignore does not name yet
+ * is left out, as it is in a folder not under git). Null when git gives no list.
+ */
+function gitFiles(dir) {
+  const tracked = git(dir, ['ls-files', '-z'])
+  const other = git(dir, ['ls-files', '-o', '--exclude-standard', '-z'])
+  if (tracked === null || other === null) return null
+  return [...tracked.split('\0'), ...other.split('\0').filter(f => !f.split('/').slice(0, -1).some(d => SKIP_DIRS.has(d)))].filter(Boolean)
+}
+
 function walk(root) {
   const out = []
   const stack = ['']
   while (stack.length > 0) {
     const rel = stack.pop()
+    // A repository below a walked folder is listed by its own git: what it ignores is never read.
+    if (rel !== '' && lstat(path.join(root, rel, '.git')) !== null) {
+      const list = gitFiles(path.join(root, rel))
+      if (list !== null) {
+        for (const f of list) out.push(`${rel}/${f}`)
+        continue
+      }
+    }
     let entries
     try {
       entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true })
@@ -305,8 +349,7 @@ function fingerprint(ws, repoAbs, exclude, files) {
 }
 
 function listFiles(repoAbs, exclude) {
-  const raw = usesGit(repoAbs) ? git(repoAbs, ['ls-files', '-co', '--exclude-standard', '-z']) : null
-  const list = raw !== null ? raw.split('\0').filter(Boolean) : walk(repoAbs)
+  const list = (usesGit(repoAbs) ? gitFiles(repoAbs) : null) ?? walk(repoAbs)
   const pre = exclude === NO_EXCLUDE ? null : `${exclude}/`
   return uniq(list)
     .filter(f => (pre === null || !f.startsWith(pre)) && !SKIP_NAMES.has(path.posix.basename(f)) && !f.split('/').includes('.obsidian'))
@@ -318,6 +361,11 @@ const extOf = f => {
   const i = b.lastIndexOf('.')
   return i <= 0 ? '' : b.slice(i + 1).toLowerCase()
 }
+
+// Files that hold a login, a token or a key by convention, by base name at any depth: named in a note, never
+// read. SECURITY.md and the skill give this list: change the three together.
+const SECRET_NAME =
+  /(^|\/)(\.env([.-][^/]*)?|[^/]*\.env|\.envrc|\.npmrc|\.yarnrc(\.yml)?|\.netrc|\.pypirc|\.curlrc|\.wgetrc|\.pgpass|\.git-credentials|\.htpasswd|id_(rsa|dsa|ecdsa|ed25519)[^/]*|[^/]*\.(pem|key|p12|pfx|jks|keystore))$/i
 
 const NOISE_COMMENT = /^(shellcheck|eslint|@ts-|prettier|biome|istanbul|vim:|-\*-|!|\/ <reference|type:|pragma|go:build|\+build|copyright|spdx|license)/i
 
@@ -376,15 +424,21 @@ const all = (content, re, pick) => {
   return out
 }
 
-/** What a file holds, read with patterns: names only, never values. */
+/**
+ * What a file holds, read with patterns: the names it declares and, for a code file, its first comment line
+ * (copied as text). Not a value on purpose: a route loses its query string and a JSON key that has not the
+ * shape of a name is left out.
+ */
 function outline(rel, ext, content) {
   const base = path.posix.basename(rel)
   if (ext === 'md' || ext === 'mdx') return mdInfo(content)
   let symbols = []
-  let desc = leadComment(content)
+  // A first comment is taken from code files only: in a config file the same shape can be a setting (the token
+  // line of an .npmrc starts with //) or a setting that was commented out.
+  let desc = CODE_EXT.has(ext) ? leadComment(content) : null
   if (JS_EXT.has(ext)) {
     symbols = [
-      ...all(content, /\.(get|post|put|patch|delete)\(\s*['"`](\/[^'"`\s]*)['"`]/g, m => `${m[1].toUpperCase()} ${m[2]}`),
+      ...all(content, /\.(get|post|put|patch|delete)\(\s*['"`](\/[^'"`\s]*)['"`]/g, m => `${m[1].toUpperCase()} ${m[2].split('?')[0]}`),
       ...all(content, /\b(?:pg|mysql|sqlite)Table\(\s*['"]([^'"]+)['"]/g, m => `table ${m[1]}`),
       ...all(
         content,
@@ -411,8 +465,9 @@ function outline(rel, ext, content) {
         if (j && typeof j === 'object' && !Array.isArray(j)) {
           if (base === 'package.json') {
             desc = typeof j.name === 'string' ? `package ${j.name}` : null
-            symbols = Object.keys(j.scripts ?? {}).map(k => `script ${k}`)
-          } else symbols = Object.keys(j)
+            // A script name is a key like any other: one that does not have the shape of a name is left out.
+            symbols = Object.keys(j.scripts ?? {}).filter(k => /^[A-Za-z_$][\w$.:-]{0,40}$/.test(k)).map(k => `script ${k}`)
+          } else symbols = Object.keys(j).filter(k => /^[A-Za-z_$][\w$.-]{0,40}$/.test(k)) // an e-mail or a phone number as a key is data
         }
       } catch {
         // not JSON: listed by name only
@@ -589,23 +644,30 @@ function mentionsOf(from, content, resolver) {
   const dir = path.posix.dirname(from)
   const hits = []
   const hit = raw => {
+    if (raw.length < 4 || raw.length > 200 || !/[^/]\/[^/]/.test(raw)) return false
     for (const c of [norm(raw), norm(path.posix.join(dir, raw))]) {
       if (c === '' || c.startsWith('..')) continue
       if (resolver.fileSet.has(c)) {
         hits.push({ file: c })
-        break
+        return true
       }
       if (c.includes('/') && resolver.hasDir(c)) {
         hits.push({ dir: c })
-        break
+        return true
       }
     }
+    return false
   }
   for (const run of content.matchAll(PATH_RUN)) {
     if (!run[0].includes('/')) continue
-    for (const piece of run[0].split(/\/{2,}/)) {
-      const raw = piece.replace(/^\/+/, '').replace(/[.)\]]+$/, '')
-      if (raw.length >= 4 && raw.length <= 200 && /[^/]\/[^/]/.test(raw)) hit(raw)
+    // `](` ends the text of a markdown link: `[the guide](docs/guide.md)`.
+    for (const piece of run[0].split(/\/{2,}|\]\(/)) {
+      // As written (a folder named `app/(shop)` or `src/[id]`), then without the dot that ends a sentence, then
+      // without a closing bracket too, then without the bracket it was written in: `(src/main.py)`.
+      const whole = piece.replace(/^\/+/, '')
+      const noDot = whole.replace(/\.+$/, '')
+      const cut = whole.replace(/[.)\]]+$/, '')
+      hit(whole) || (noDot !== whole && hit(noDot)) || (cut !== noDot && hit(cut)) || (/^[(\[]/.test(cut) && hit(cut.replace(/^[(\[]+/, '')))
     }
   }
   return hits
@@ -658,9 +720,9 @@ function scanRepo(ws, repo, outAbs, maxFiles) {
     }
     if (!st.isFile()) continue
     const ext = extOf(f)
-    const rec = { ext, bytes: st.size, lines: 0, tokens: 0, desc: null, symbols: [], isAsset: false, content: null }
+    const rec = { ext, bytes: st.size, lines: 0, tokens: 0, desc: null, symbols: [], isAsset: false, isRead: false, content: null }
     if (ASSET_EXT.has(ext) || /\.min\.(js|css)$/.test(f)) rec.isAsset = true
-    else if (/(^|\/)\.env(\.|$)/.test(f)) rec.tokens = Math.ceil(st.size / 4) // named, never read
+    else if (SECRET_NAME.test(f)) rec.tokens = Math.ceil(st.size / 4) // named, never read
     else if (st.size <= MAX_READ) {
       let text = null
       try {
@@ -671,6 +733,7 @@ function scanRepo(ws, repo, outAbs, maxFiles) {
       if (text === null || text.slice(0, 8000).includes('\0')) rec.isAsset = true
       else {
         rec.content = text
+        rec.isRead = true
         rec.lines = text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
         rec.tokens = Math.ceil(st.size / 4)
         const o = outline(f, ext, text)
@@ -684,12 +747,16 @@ function scanRepo(ws, repo, outAbs, maxFiles) {
   const areas = makeAreas(kept, maxFiles)
   const fileArea = new Map()
   areas.forEach((a, i) => a.files.forEach(f => fileArea.set(f, i)))
+  const dirArea = new Map()
   const areaOfDir = d => {
-    // the area whose path is the longest prefix of the folder
+    // The area whose path is the longest prefix of the folder; never the root files, which are in no folder.
+    // Kept per folder: without that a build takes (folder paths written in files) x (areas) steps.
+    if (dirArea.has(d)) return dirArea.get(d)
     let best = -1
     areas.forEach((a, i) => {
-      if ((a.path === '' || d === a.path || d.startsWith(`${a.path}/`)) && (best < 0 || a.path.length > areas[best].path.length)) best = i
+      if (a.path !== '' && (d === a.path || d.startsWith(`${a.path}/`)) && (best < 0 || a.path.length > areas[best].path.length)) best = i
     })
+    dirArea.set(d, best)
     return best
   }
   const resolver = makeResolver(repo.abs, kept)
@@ -701,20 +768,15 @@ function scanRepo(ws, repo, outAbs, maxFiles) {
     for (const f of a.files) {
       const rec = info.get(f)
       if (rec.content === null) continue
-      const seen = new Set()
+      // The number after a link is files of this area: a file counts once for each area it names, however
+      // many files of that area it names.
+      const hitAreas = new Set()
       for (const spec of importsOf(rec.ext, rec.content)) {
         const hit = resolver.resolve(f, rec.ext, spec)
-        if (hit !== null && !seen.has(hit)) {
-          seen.add(hit)
-          add(fileArea.get(hit) ?? -1)
-        }
+        if (hit !== null) hitAreas.add(fileArea.get(hit) ?? -1)
       }
-      for (const m of mentionsOf(f, rec.content, resolver)) {
-        const key = m.file ?? `${m.dir}/`
-        if (seen.has(key)) continue
-        seen.add(key)
-        add(m.file !== undefined ? (fileArea.get(m.file) ?? -1) : areaOfDir(m.dir))
-      }
+      for (const m of mentionsOf(f, rec.content, resolver)) hitAreas.add(m.file !== undefined ? (fileArea.get(m.file) ?? -1) : areaOfDir(m.dir))
+      for (const j of hitAreas) add(j)
     }
     a.uses = uses
   })
@@ -749,6 +811,7 @@ function build(o) {
   // Note names: one per area, safe for a wikilink, unique.
   const taken = new Set()
   for (const repo of repos) {
+    taken.add(`${repo.role}/_index`.toLowerCase()) // the role's own index, written when it has more than SPLIT_INDEX_AT areas
     for (const a of repo.areas) {
       let note = a.path === '' ? `${repo.role}/_root` : `${repo.role}/${a.path.split('/').map(safeSeg).join('/')}`
       for (let n = 2; taken.has(note.toLowerCase()); n++) note = `${note.replace(/~\d+$/, '')}~${n}`
@@ -790,7 +853,7 @@ function build(o) {
       for (const f of listed.slice(0, MAX_LISTED)) {
         const rec = repo.info.get(f)
         const name = a.path === '' ? f : f.slice(a.path.length + 1)
-        const bits = [`\`${name}\``, rec.lines > 0 ? count(rec.lines, 'line') : `~${fmtTok(rec.tokens)} tokens, not read`]
+        const bits = [`\`${name.replace(/`/g, '_')}\``, rec.isRead ? count(rec.lines, 'line') : `~${fmtTok(rec.tokens)} tokens, not read`]
         let line = `- ${bits.join(' · ')}`
         if (rec.desc) line += ` — ${clip(rec.desc.replace(/\s+/g, ' '), 120)}`
         if (rec.symbols.length > 0) line += ` · ${clip(rec.symbols.slice(0, 12).join(', '), 160)}${rec.symbols.length > 12 ? ` +${rec.symbols.length - 12}` : ''}`
@@ -807,7 +870,7 @@ function build(o) {
       }
       edge('Uses', a.uses)
       edge('Used by', a.usedBy)
-      outputs.set(`${a.note}.md`, `${lines.join('\n')}\n`)
+      outputs.set(`${a.note}.md`, `${lines.map(oneLine).join('\n')}\n`)
     }
   }
 
@@ -834,7 +897,7 @@ function build(o) {
     const hubLines = hubs.length > 0 ? ['', `Most used: ${hubs.map(a => `${link(a)} (${a.usedBy.size})`).join(', ')}`] : []
     if (repo.areas.length > SPLIT_INDEX_AT) {
       const roleIndex = ['---', MARK, `tags: [map, role/${repo.role}]`, '---', `# ${repo.role}: every area`, '', ...repo.areas.map(areaLine)]
-      outputs.set(`${repo.role}/_index.md`, `${roleIndex.join('\n')}\n`)
+      outputs.set(`${repo.role}/_index.md`, `${roleIndex.map(oneLine).join('\n')}\n`)
       const groups = new Map()
       for (const a of repo.areas) {
         const top = a.path === '' ? '(root files)' : a.path.split('/').slice(0, 2).join('/')
@@ -846,7 +909,7 @@ function build(o) {
       index.push(...hubLines, '')
     } else index.push(head, '', ...repo.areas.map(areaLine), ...hubLines, '')
   }
-  outputs.set('MAP.md', `${index.join('\n').trimEnd()}\n`)
+  outputs.set('MAP.md', `${index.map(oneLine).join('\n').trimEnd()}\n`)
 
   const json = {
     version: VERSION,
@@ -924,29 +987,35 @@ function build(o) {
       return false // not empty: kept
     }
   }
-  sweep(o.out)
+  // From here on files change. A failure (a full disk, a folder that cannot be written) leaves a map that is
+  // incomplete: exit 5 and one line, not exit 1, which says that nothing was written.
+  try {
+    sweep(o.out)
 
-  for (const [rel, text] of outputs) {
-    const file = path.join(o.out, rel)
-    let old = null
-    try {
-      old = fs.readFileSync(file, 'utf8')
-    } catch {
-      old = null
+    for (const [rel, text] of outputs) {
+      const file = path.join(o.out, rel)
+      let old = null
+      try {
+        old = fs.readFileSync(file, 'utf8')
+      } catch {
+        old = null
+      }
+      if (old === text) {
+        same++
+        continue
+      }
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, text)
+      wrote++
     }
-    if (old === text) {
-      same++
-      continue
-    }
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(file, text)
-    wrote++
-  }
 
-  if (canWriteGraph) {
-    fs.mkdirSync(path.dirname(graph), { recursive: true })
-    const colorGroups = repos.map((r, i) => ({ query: `tag:#role/${r.role}`, color: { a: 1, rgb: ROLE_COLORS[i % ROLE_COLORS.length] } }))
-    fs.writeFileSync(graph, `${JSON.stringify({ colorGroups, showTags: false, showAttachments: false, showOrphans: true }, null, 2)}\n`)
+    if (canWriteGraph) {
+      fs.mkdirSync(path.dirname(graph), { recursive: true })
+      const colorGroups = repos.map((r, i) => ({ query: `tag:#role/${r.role}`, color: { a: 1, rgb: ROLE_COLORS[i % ROLE_COLORS.length] } }))
+      fs.writeFileSync(graph, `${JSON.stringify({ colorGroups, showTags: false, showAttachments: false, showOrphans: true }, null, 2)}\n`)
+    }
+  } catch (e) {
+    die(5, `failed while writing${e?.path ? ` ${e.path}` : ''}: ${e?.code ?? e?.message ?? e}. The map is incomplete: fix the cause and build again.`)
   }
 
   const where = outRel ?? o.out
@@ -984,7 +1053,9 @@ function check(o) {
     const lost = (Array.isArray(r.areas) ? r.areas : []).filter(a => !hasNote(`${a?.note}.md`)).length
     const ok = fp !== null && fp === r.fingerprint && lost === 0
     if (!ok) stale = true
-    const why = !live ? ': the role is gone from AGENTS.md' : lost > 0 ? `: ${lost} of its notes ${lost === 1 ? 'is' : 'are'} missing` : ''
+    // Before 0.20.1 a workspace with no roles was named after its folder; now it is `repo`.
+    const isOldName = !live && r.path === '.' && now.length === 1 && now[0].role === 'repo' && now[0].path === '.'
+    const why = isOldName ? ': the map names this repo after its folder, as 0.20.0 did' : !live ? ': the role is gone from AGENTS.md (or CLAUDE.md)' : lost > 0 ? `: ${lost} of its notes ${lost === 1 ? 'is' : 'are'} missing` : ''
     process.stdout.write(`${ok ? 'FRESH' : 'STALE'} ${plain(String(r.role))} (${plain(String(r.path))})${why}\n`)
   }
   for (const r of now) if (!json.repos.some(x => x.role === r.role && x.path === r.path)) process.stdout.write(`STALE ${r.role} (${r.path}): not in the map\n`)

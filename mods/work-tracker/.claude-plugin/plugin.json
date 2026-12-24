@@ -1,6 +1,6 @@
 {
   "name": "work-tracker",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Status band and work board: branch, tokens, context, cost, current task, task done/failed, test pass/fail, errors detected, sent back in one batch when the work ends, and closed by themselves; under Git, the project map (Obsidian vault) of the workspace",
   "types": "./types/index.d.ts",
   "engines": {
