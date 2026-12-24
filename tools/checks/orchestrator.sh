@@ -11,6 +11,15 @@
 #   that stops the run in one section and one task in another, a fix-round cap of one, two or three, per-task caps
 #   copied into the agents without the exemptions of the plan skill). One place now owns each rule and the others
 #   point to it; the lines below fail when a second wording comes back or a pointer loses its target.
+# 4 Review once (0.19.0). The code review gate runs once per feature, as the final review, and `review: yes` marks a
+#   risk task that launches no reviewer. Before, a code review ran after each task whose `review` was yes and again
+#   over the whole plan, so the same files were reviewed twice and every such task held its dependants for a review.
+#   Section 4b of the main skill (always loaded), modes/code.md and references/run-plan.md section 3 each say once
+#   per feature and give the final review one scope (every file the feature changed); the dispatch loop of
+#   parallel.md launches, waits for and counts no review of a single task; and no skill, agent source or hook says
+#   in the words of the old rule that a code review follows a `review: yes` task. The same block holds what goes
+#   with it: the end verify that is not run twice, the database scan run once per backend repo, the one extra review
+#   after a large fix round, and the platform notice.
 # Not checked: whether a model follows these rules (no session is run here).
 # Runs from the repo root on bash 3.2; needs python3 for the hook cases. Calls bad "<message>" on failure.
 orc_f=skills/agent-workflow/SKILL.md
@@ -179,6 +188,66 @@ orc_a=skills/agent-workflow; orc_r=skills/review-standards
   # models.md: the table of the hook says what section 1 says about a named model
   orc_has "$orc_a/references/models.md" '| any `model` or none, and `models.<stage>` names a model | sets the named model' 'section 4 against section 1'
   orc_has "$orc_a/references/models.md" 'and `models.<stage>` names no model | nothing: it never lowers a model here' 'section 4 against section 1'
+  # 4 review once: section 4b has one `code` bullet, and it says once per feature, the scope, the skip and the risk mark
+  orc_4="$(awk '/^## 4b\. /{f=1;next} /^## /{f=0} f' "$orc_a/SKILL.md" 2>/dev/null)"
+  orc_c="$(printf '%s\n' "$orc_4" | grep '^- `code`: ')"
+  [ "$(printf '%s\n' "$orc_c" | grep -c .)" = 1 ] || bad "orchestrator: section 4b of $orc_a/SKILL.md must have exactly one bullet that starts with '- \`code\`: ' (the one rule for when the code review gate runs)"
+  for orc_w in '- `code`: once per feature, after its last task and the full `verify:`' 'one reviewer per touched role over every file the feature changed' '(skipped only when it changes 3 files or fewer in total and no task has `review: yes`)' 'No review runs after a single task: `review: yes` marks a risk task, reviewed first.'; do
+    case "$orc_c" in *"$orc_w"*) ;; *) bad "orchestrator: the code bullet of section 4b of $orc_a/SKILL.md lacks '$orc_w' (the code review runs once per feature)";; esac
+  done
+  # the gates beside it fire when they fired before: the security review still reads the reason of a `review: yes` task
+  printf '%s\n' "$orc_4" | grep '^- `security`: once per feature, in the same step as the `code` review (alone when that is skipped)' | grep -qF 'when a task'"'"'s `review: yes` reason is money, permission, auth or tenant' || bad "orchestrator: the security bullet of section 4b of $orc_a/SKILL.md no longer runs once per feature, in the step of the code review, when a task's review: yes reason is money, permission, auth or tenant"
+  # one extra code review after a large fix round, at most once per feature (stated here, and the mode points here)
+  printf '%s\n' "$orc_4" | grep -qF 'A fix round that changes more than 4 production files, or a file outside the plans'"'"' `files:`, gets `/review-standards code` once more over the files it changed, at most once per feature.' || bad "orchestrator: section 4b of $orc_a/SKILL.md lacks the rule for a large fix round (more than 4 production files, or a file outside the plans' files:, one more code review, at most once per feature)"
+  orc_has "$orc_r/modes/code.md" '`agent-workflow` §4b has the cap, and the one more `code` review that a large fix round gets, at most once per feature' 'step 5 points to section 4b'
+  # the mode: a gate once per feature, one scope, the risk mark, a review of one task only on request
+  orc_c="$(grep '^As a gate this mode runs once per feature, as the final review' "$orc_r/modes/code.md" 2>/dev/null)"
+  [ -n "$orc_c" ] || bad "orchestrator: $orc_r/modes/code.md no longer opens with 'As a gate this mode runs once per feature, as the final review'"
+  for orc_w in 'after the last task of every plan of the feature, after the full `verify:` and the security scan' 'No code review runs after a single task.' 'Its scope is every file the feature changed since its plans were approved.' 'One reviewer per touched role, all launched in one message together with the `security` and `ux` reviewers when `agent-workflow` §4b calls for them' 'more than 30 files gets one reviewer per group of at most 30 files, split on task boundaries, with the `review: yes` tasks in the first group' '`review: yes` marks a risk task and launches no reviewer' 'On request only: `/review-standards code <feature> "<task title>"` reviews one task when the user asks for it during a run' 'the final review then leaves out the files it covered that have not changed since, and names them'; do
+    case "$orc_c" in *"$orc_w"*) ;; *) bad "orchestrator: the scope paragraph of $orc_r/modes/code.md lacks '$orc_w'";; esac
+  done
+  # run-plan.md section 3, the owner of how the reviews run after approval
+  orc_c="$(awk '/^## 3\. Reviews/{f=1;next} /^## /{f=0} f' "$orc_a/references/run-plan.md" 2>/dev/null)"
+  for orc_w in '- **No review after a single task.**' '`review: yes` marks a risk task and launches no reviewer.' '- **One code review per feature.**' 'run the final review, `/review-standards code <feature>`, once over every file the feature changed (every plan, every part)' 'one reviewer per touched role, all launched in one message, together with the `security` and `ux` reviewers when `agent-workflow` section 4b calls for them' '- **Risk tasks first.** The brief of each code reviewer lists the `review: yes` tasks of its role first, each with its reason and its `files:`' 'more than 30 files gets one reviewer per group of at most 30 files, split on task boundaries, with the `review: yes` tasks in the first group' '- **Skip.** Skip the final code review only when the feature changes 3 files or fewer in total and no task says `review: yes`' 'a `security` or `ux` review that `agent-workflow` section 4b calls for still runs, alone' '- **A task review, on request only.** When the user asks for one during a run' 'The final review then leaves out the files that review covered and that have not changed since, and names them.'; do
+    case "$orc_c" in *"$orc_w"*) ;; *) bad "orchestrator: section 3 of $orc_a/references/run-plan.md lacks '$orc_w' (one code review per feature)";; esac
+  done
+  # one scope for the final review, in the three files that state it
+  for orc_x in "$orc_a/SKILL.md" "$orc_r/modes/code.md" "$orc_a/references/run-plan.md"; do orc_has "$orc_x" 'every file the feature changed' 'the one scope of the final code review'; done
+  for orc_w in 'no earlier `review: yes` pass covered' 'once over the whole plan' 'either one task (`task` argument or the orchestrator names it'; do
+    for orc_x in "$orc_a/SKILL.md" "$orc_r/modes/code.md" "$orc_a/references/run-plan.md" "$orc_a/references/parallel.md"; do orc_not "$orc_x" "$orc_w" 'a second scope for the code review'; done
+  done
+  # the dispatch loop: done without a review, no reviewer on a report, the one review at the end
+  orc_k="$orc_a/references/parallel.md"
+  orc_has "$orc_k" 'A task is **done** when its agent reported, its `verify:` passed, and its own `## Task N` section of the done file has no `Contract change request` or `Schema change request` other than `none` that is still `Accepted: no`' 'section 4 step 2: done does not wait for a review'
+  orc_has "$orc_k" '2b. **No review after a task.** The loop launches no reviewer for a single task, waits for none and counts none: `review: yes` marks a risk task for the one code review of step 6.' 'section 4 step 2b'
+  grep -E '^2b\. ' "$orc_k" 2>/dev/null | grep -F 'Only when the user asks for a task review during the run' | grep -qF -- '--reviewing <id>' || bad "orchestrator: step 2b of $orc_k must keep plan-graph.mjs --reviewing <id> for a task review the user asks for, and for nothing else"
+  grep -E '^4\. \*\*On each report\*\*' "$orc_k" 2>/dev/null | grep -qiE 'reviewer|review: yes|review gate' && bad "orchestrator: step 4 of $orc_k (On each report) names a reviewer or a review gate again: no review is launched on the report of a task"
+  orc_6="$(grep -E '^6\. \*\*End\.\*\*' "$orc_k" 2>/dev/null)"
+  for orc_w in 'then run the final `/review-standards code <feature>`, the one code review of the feature, over every file it changed' 'one reviewer per touched role, all launched in one message' 'together with the `security` and `ux` reviewers when `agent-workflow` §4b calls for them' '`run-plan.md` section 3 has the rest' 'No plan command and no task has a code review of its own.' 'a role is not verified again when exactly one writer worked in its repo for the whole run, that writer'"'"'s last report shows the full `verify:` passed, and no file of the repo changed after that report'; do
+    case "$orc_6" in *"$orc_w"*) ;; *) bad "orchestrator: $orc_k section 4 step 6 lacks '$orc_w'";; esac
+  done
+  # the end verify still runs first for every other role, the scan after it and the review last
+  case "$orc_6" in *'run every touched role'"'"'s full `verify:`'*'tools/security-scan.sh <repo folder> --base'*'then run the final `/review-standards code <feature>`'*) ;; *) bad "orchestrator: $orc_k section 4 step 6 no longer runs the full verify, then the security scan, then the final code review, in that order";; esac
+  # the database scan for the brief of the review runs once per backend repo
+  orc_has "$orc_a/references/run-plan.md" 'therefore runs once per backend repo on your side, never once per task' 'section 3, the database scan'
+  orc_has "$orc_r/modes/code.md" 'run by the orchestrator once per backend repo for this review' 'step 3, the database scan'
+  # the other files that name the gate say the same
+  orc_has "$orc_a/references/pipeline.md" 'Code review runs once over the feature, after its last task' 'section 5'
+  orc_has "$orc_a/references/pipeline.md" 'no review runs after a single task' 'section 5'
+  orc_has skills/parallel-sessions/SKILL.md '3. No review here: `review: yes` marks a risk task for the one code review at the end' 'section 5 step 3'
+  orc_has skills/work-board/references/worktree.md 'code, once over the work and never per task' 'Accept'
+  orc_has "$orc_r/SKILL.md" 'No `code` review is launched after a single task' 'speed rule 5'
+  orc_has skills/skill-lessons/SKILL.md 'once after the fix round of a review (the code review of the feature, or a review of one task the user asked for)' 'when lessons are written'
+  # Arnfar platform mode: no review after a single task there either; only the sign-off review has a candidate id
+  orc_has skills/arnfar-platform/SKILL.md '- **Reviews.** No review runs after a single task: `review: yes` only marks a risk task' 'section 4, lane C'
+  orc_has skills/arnfar-platform/SKILL.md 'is the sign-off review of `sdlc.md` §3 (no review runs after a single task: §4)' 'section 6'
+  orc_has hooks/session-start.sh 'makes the sign-off review an independent Opus review on a candidate id' 'the platform notice'
+  orc_not hooks/session-start.sh 'makes every review an independent Opus review' 'only the sign-off review has a candidate id (arnfar-platform section 6)'
+  # no skill, agent source or hook states the rule before 0.19.0: a code review after each task whose review is yes,
+  # a review gate of one task that the loop waits for, a board state "in review", a final review that leaves out
+  # what such a review covered. (The six frozen files are read as they are; none holds one of these wordings.)
+  orc_x="$(grep -rnIiE -- 'after each task (whose|with) `?review|after each `review: yes` task|`review: yes` (gate|pass)|review: yes` task gets|do not wait for a review|once over the whole plan|makes every review an independent|in review, blocked|which tasks have a review gate|its review is known to have passed|run the task.s `review|"after the last task" review of each plan command' skills agents-src agent-refs hooks 2>/dev/null | cut -d: -f1,2 | tr '\n' ' ')"
+  [ -z "$orc_x" ] || bad "orchestrator: a skill, agent source or hook states the rule before 0.19.0 again (a code review after a task whose review is yes, or a review that a single task waits for): $orc_x"
 }
 unset -f orc_has orc_not
 unset orc_f orc_c orc_n orc_4 orc_w orc_p orc_s orc_k orc_a orc_b orc_h orc_r orc_x orc_t orc_len orc_long orc_y orc_6

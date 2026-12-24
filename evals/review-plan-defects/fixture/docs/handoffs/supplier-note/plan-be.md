@@ -34,7 +34,7 @@ Notes: plan-notes.md
   reuse: none: a table definition, no shared helper applies
   inputs: 00-brief.md, 02-contract.md
   tests: none: schema only, no branching logic
-  review: yes (migration)
+  review: no
   probe: yes (migration)
   done-when: the migration is generated once, `bunx tsc --noEmit && bun test` shows no new failure against the baseline, and 03-db-done.md lists the table and `Migrations to run`
 

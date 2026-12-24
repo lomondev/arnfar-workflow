@@ -40,7 +40,7 @@ Do not note: a typo fixed in the same edit, a flaky run that passed on a retry w
 
 ## 2. When the task is done: write the lessons
 
-Run this once per task, after you accept its report and after its review fix round if it had one, before you launch the next task. Sources: the report's `Problems` line, the review's fixed violations, a step up to a higher model after a failed round (`references/models.md`), and corrections the user made in this chat.
+Run this once per task, after you accept its report and before you launch the next task, and once after the fix round of a review (the code review of the feature, or a review of one task the user asked for). Sources: the report's `Problems` line, the review's fixed violations, a step up to a higher model after a failed round (`references/models.md`), and corrections the user made in this chat.
 
 1. **Keep only what is a lesson.** A problem becomes a lesson when its `prevent:` is a rule someone can check next time ("money columns are `bigint` kip, never `numeric`"), not a wish ("be more careful"). No rule, no lesson. One problem, at most one lesson.
 2. **Name the skill.** The skill whose reader would have avoided it (`backend-postgres`, `frontend-ui`, `plan-be`, ...). `none` when it belongs to no skill: it is then a project lesson.
@@ -52,7 +52,7 @@ Run this once per task, after you accept its report and after its review fix rou
    bash <plugin-root>/tools/lessons.sh add <handoff-root> <skill|none> <project|general> <feature>/<task id> "<the rule, one sentence, at most 200 characters>"
    ```
    The script refuses a duplicate (same skill, same rule) and prints the line it kept. More than 40 open lines: it says so; merge the closest ones (`lessons.sh drop <handoff-root> <n>` then `add` the merged rule) before adding more.
-5. **Make it bind now.** A lesson the remaining tasks of this plan must honour is also appended to the plan header's `Invariants` (one line), as `agent-workflow` §3 says for review findings: every later task prompt carries it.
+5. **Make it bind now.** A lesson the remaining tasks of this plan must honour is also appended to the plan header's `Invariants` (one line), as `agent-workflow/references/parallel.md` §8 says for a review finding: every later task prompt carries it.
 6. **Say it in one line** in your report to the user: `Lessons: 2 written (1 project, 1 general, queued for backend-postgres)`, or `Lessons: none`. Never stop the run for this, and never ask the user to confirm a lesson: they read the file.
 
 A lesson that contradicts `conventions:` in `AGENTS.md` or the contract is not written: it is an `Open question`.

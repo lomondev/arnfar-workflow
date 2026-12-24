@@ -82,7 +82,7 @@ Contrast from the script ignores images, gradients and alpha colors: treat those
 
 ## Review checklist
 
-For a code review: the rules above that a diff can break. Each line names its step. The audit itself follows Steps.
+For a code review that names this skill: the rules above that a diff can break. Each line names its step. The audit itself follows Steps. The code review gate of `review-standards` does not give this list to its reviewer: a plan uses only the script checks, which the writing agent runs on the rendered page (`review-standards` `modes/code.md` step 3). The one exception: when the `Visual check` section of a done file marks the `ui-audit` checks `not checked`, the page was not rendered, and the brief of that code review holds the command for this list.
 
 - [ ] Step 1: every icon button and image-only link has an accessible name, every image an `alt`, every input a label tied to it; `<html>` has `lang`; no skipped heading level; no clickable `div` without a role (Steps)
 - [ ] Step 2b: no text under the body size (the project's rule, for example 16 px for Lao), also in a library component that sets its own size: a small button or toggle, a tooltip, a chip, a table cell (Steps)

@@ -50,6 +50,8 @@ for example `model: opus (migration on a filled table)` or `model: sonnet (CRUD 
 
 When you launch the agent, pass the first word of that line as the `model` argument (nothing for `inherit`; for a full id, the alias of its family), and `effort: high` where §2 says so. Plan review (`/review-standards plan`, check 13) fails a coding or handoff task without a `model:` line, a model outside this list, and a task whose `review: yes` reason is in the right-hand column but whose model is `sonnet` with no reason given.
 
+A reviewer has no task block, so nothing carries its model: pass it yourself at every reviewer launch. `model` is what `models.review` in `AGENTS.md` names, else `opus` (nothing for `inherit`), and `effort: high` goes with it. The hook of §4 then has nothing to change, and the host's auto permission mode does not refuse the first launch. The first prompt line `Review mode: <plugin-root>/skills/review-standards/modes/<mode>.md` stays: the reviewer agent reads its instructions through it, and the hook knows a review by it.
+
 Hosts other than Claude Code use their own model names: map `sonnet` to the host's standard coding model, `opus` to its strongest general model and `fable` to its strongest reasoning model, or pass none when the host cannot choose per agent (the tool-mapping file of the host says which).
 
 ## 4. The hook that enforces it (Claude Code)
@@ -67,6 +69,6 @@ Hosts other than Claude Code use their own model names: map `sonnet` to the host
 
 How the change reaches the launch depends on the permission mode:
 - default, accept edits, plan, bypass: the launch is rewritten in place and a one-line note says so (`arnfar-workflow: backend agent set to opus (effort high): ...`).
-- auto mode (a classifier reviews each call, and refuses one whose input changed after its review): the hook refuses the launch and names the arguments. Launch the same agent again with exactly those arguments; do not ask the user and do not change the prompt.
+- auto mode (a classifier reviews each call, and refuses one whose input changed after its review): the hook refuses the launch and names the arguments. Launch the same agent again with exactly those arguments; do not ask the user and do not change the prompt. A launch that already has the right model is not refused, which is why §3 passes the model of a task and of a reviewer at the launch.
 
 So paste the task into the prompt with its `model:` line, as §3 says: the hook reads that line first, and the word match is only for work with no plan. The match errs upward (a task that only mentions money runs on `opus`); to run one lower, the task's own `model:` line decides, or `models:` in `AGENTS.md`. The hook needs `node` or `bun`; with neither it does nothing and §3 is the only rule. Codex and Cursor do not run it.

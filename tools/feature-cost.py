@@ -5,7 +5,12 @@ Counts the files of this plugin that the main chat and each sub-agent launch rea
 load lists in steps() below. The lists follow what the plan skills, the agent files and the review modes tell a
 context to read; edit them when a skill changes that. A file counts once for every context that reads it.
 A code reviewer counts, for each listed skill, what tools/skill-checklist.sh prints for it (the review checklist),
-and the whole file only where that tool finds no checklist.
+and the whole file only where that tool finds no checklist. It counts nothing for ui-audit and motion-audit: a code
+brief has no checklist command for them (skills/review-standards/modes/code.md step 3). The one exception of that
+step, a page that was not rendered (the done file marks the ui-audit checks `not checked`, and the brief then holds
+the ui-audit command), is not counted: the assumed feature renders its pages, so no number here changes.
+The only code reviewers are the final ones, one per touched role: since 0.19.0 no reviewer is launched after a
+single task, and `review: yes` only marks a risk task whose files the final reviewer reads first.
 Prints each step with its files (paths relative to the plugin root), the totals, the most loaded files and the
 reference files the assumed feature does not load, each with its size, the step that would read it and the case in
 which it does. That list is complete for the folders in SCOPE below (agent-refs/ and the references/ folders of
@@ -29,17 +34,22 @@ REFS = "skills/agent-workflow/references/"
 DESIGN = "skills/ui-design/references/"
 DESKTOP = "skills/plan-desktop/references/"
 SCOPE = ["agent-refs", "skills/plan-be/references", "skills/plan-fe/references", "skills/plan-contract/references", "skills/plan-desktop/references"]
+# Skills a plan lists for a screen task whose checks are script checks the writing agent ran on the rendered page:
+# the brief of a code review has no checklist command for them, so a code reviewer loads nothing of them.
+# (A page that was not rendered brings the ui-audit command into the brief, modes/code.md step 3. The assumed
+# feature renders its pages, so that case adds nothing to these numbers.)
+SCRIPT_ONLY = ("ui-audit", "motion-audit")
 ASSUMED = [
     "one feature with a backend and a web frontend, planned and run in one chat on Claude Code",
     "/plan-contract with a designer, a contract writer and one handoff review; the Grill fires once",
-    "/plan-be: one database task and two backend slices; the database task and one slice have review: yes",
+    "/plan-be: one database task and two backend slices; the database task (a migration on a table that already holds data) and one slice (a calculation) have review: yes, which marks a risk task and launches no reviewer",
     "/plan-fe: two screen tasks and Wiring + build; no frontend task has review: yes",
     "plan-be has a migration task (so it reads large-plans.md); the feature fits one part",
-    "one final review over the whole feature: one reviewer per touched role (backend, frontend), each with its role's skills",
-    "the feature touches no area that calls for the security or ux review; tools/security-scan.sh runs and loads no text",
+    "no review after a single task; one final review over the whole feature: one reviewer per touched role (backend, frontend), each with its role's skills",
+    "no review: yes reason is money, permission, auth or tenant, and the feature touches no other area that calls for the security or ux review; tools/security-scan.sh runs and loads no text",
     "the brief comes from /plan-contract (a Grill: line, a Project type block and a Resolved stack block); no screen names a prototype, a Figma file or an image, has motion beyond its component's built-in motion or is a brand-facing page; the app is a staff back office or has a design system; no screen of the feature is built yet; the request names no motion level, effect or picture; 01-design.md exists when /plan-fe runs; nothing changes after 02-contract.md is approved; no two adjacent tasks can merge: the files under 'Not read' with a numbered step are not read",
     "the feature has no mobile and no desktop role: /plan-mobile, /plan-desktop, the mobile and desktop agents and the skills only they read are in no step; the files a desktop role adds are under 'Not read' with the step that would read them",
-    "a code reviewer reads the review checklist of each listed skill (the output of tools/skill-checklist.sh, its path line written relative), a skill with no checklist in full, and ponytail-review in full",
+    "a code reviewer reads the review checklist of each listed skill (the output of tools/skill-checklist.sh, its path line written relative), a skill with no checklist in full, and ponytail-review in full; it reads nothing of ui-audit, for which the brief has no command: the screen tasks rendered their pages (a page that was not rendered would bring the ui-audit checklist into the brief)",
     "not counted: a section of a skill that a reviewer opens to confirm or cite a finding",
     "not counted: AGENTS.md, handoff files, code, other tool output, the host's own prompt and tool definitions",
     "characters are len() of the file text; tokens are characters / 4, a ratio that is not measured",
@@ -67,10 +77,13 @@ def skills(*names: str) -> list[tuple[str, int]]:
 
 
 def checklists(*names: str) -> list[tuple[str, int]]:
-    """What a code reviewer reads of each listed skill: the output of tools/skill-checklist.sh, else the whole file."""
+    """What a code reviewer reads of each listed skill: the output of tools/skill-checklist.sh, else the whole file.
+    A skill of SCRIPT_ONLY gives no entry: the brief has no command for it."""
     tool = "tools/skill-checklist.sh"
     out = []
     for name in names:
+        if name in SCRIPT_ONLY:
+            continue
         path = f"skills/{name}/SKILL.md"
         if not text(path):  # a missing skill is in `missing` by now
             out.append(one(path))
@@ -224,8 +237,6 @@ def steps() -> list[tuple[str, str, list[tuple[str, int]], int]]:
         ),
         ("agent", "2a database task", [agent("database"), *skills(*table_skills), one("skills/database-design/references/scaling.md", "the agent file names it")], 1),
         ("agent", "2b backend slice", [agent("backend"), *skills(*slice_skills)], 2),
-        ("agent", "2c reviewer of the database task", [agent("reviewer"), reviewer("code"), *checklists(*table_skills), *skills("ponytail-review")], 1),
-        ("agent", "2d reviewer of one backend slice", [agent("reviewer"), reviewer("code"), *checklists(*slice_skills), *skills("ponytail-review")], 1),
         (
             "main",
             "3 /plan-fe",

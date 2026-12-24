@@ -7,8 +7,10 @@
 # Runs from the repo root on bash 3.2; calls bad "<message>" on failure.
 rcl_tool=tools/skill-checklist.sh
 rcl_d="$(mktemp -d "${TMPDIR:-/tmp}/review-checklists.XXXXXX")" || bad "review-checklists: cannot make a temp folder"
-# the stack skills a plan can list for a coding task (ui-audit: plan-fe and plan-mobile list it for every screen task);
-# the last two are frozen files, read as they are
+# the stack skills a plan can list for a coding task; the last two are frozen files, read as they are.
+# ui-audit: plan-fe and plan-mobile list it for every screen task. Since 0.19.0 the code review gate gives its
+# reviewer no command for it (modes/code.md step 3, case f2 below); it stays in this list because its checklist is
+# still what a code review that names the skill reads (skills/ui-audit/SKILL.md, section "Review checklist")
 rcl_own="backend-standard backend-crud backend-request-response backend-error-validation backend-auth backend-postgres backend-events database-design database-security structured-logging frontend-standard frontend-ui nextjs-standard tanstack-query zod-schema zustand-store desktop-app ui-audit"
 rcl_frozen="frontend-i18n expo-app"
 if [ ! -f "$rcl_tool" ]; then
@@ -82,11 +84,12 @@ RCL
   printf -- '---\nname: own-rules\n## Review checklist\ndescription: x\n---\n\n# Own rules\n\n## 1. Rules\n\n- one\n\n```md\n## Review checklist\n- [ ] not a section\n```\n' > "$rcl_p"
   bash "$rcl_tool" "$rcl_p" > "$rcl_d/out" 2> "$rcl_d/err"; rcl_rc=$?
   { [ "$rcl_rc" = 3 ] && [ ! -s "$rcl_d/out" ] && [ "$(grep -c . "$rcl_d/err")" = 1 ] && grep -q '^NO CHECKLIST: ' "$rcl_d/err"; } || bad "review-checklists: a skill with no checklist must give exit 3, nothing on stdout and one NO CHECKLIST line on stderr (got exit $rcl_rc)"
-  # c2 ui-audit is in the skills: of every screen task. With no checklist section its whole text (the audit steps, the
-  #   craft patterns and the page scripts) went to each frontend reviewer: it has a section headed "## Review
-  #   checklist", and the tool prints that section and none of the rest
+  # c2 ui-audit keeps a section headed "## Review checklist" for a code review that names the skill, and the tool
+  #   prints that section and none of the rest (the audit steps, the craft patterns and the page scripts). Until
+  #   0.19.0 this list went to each frontend reviewer of the code review gate; that gate now gives no command for
+  #   ui-audit (case f2), so the section is read only by a review that asks for it
   bash "$rcl_tool" skills/ui-audit/SKILL.md > "$rcl_d/out" 2>/dev/null; rcl_rc=$?
-  [ "$rcl_rc" = 0 ] || bad "review-checklists: skills/ui-audit/SKILL.md has no checklist section (exit $rcl_rc): every frontend code reviewer would read the whole skill"
+  [ "$rcl_rc" = 0 ] || bad "review-checklists: skills/ui-audit/SKILL.md has no checklist section (exit $rcl_rc): a code review that names the skill would read the whole skill"
   grep -q '^ *[0-9][0-9]*	## Review checklist$' "$rcl_d/out" || bad "review-checklists: the checklist section of ui-audit is not headed '## Review checklist'"
   grep -q 'querySelectorAll\|C12 monotonous\|^ *[0-9][0-9]*	## Report' "$rcl_d/out" && bad "review-checklists: the tool prints the page scripts, the craft patterns or the Report section of ui-audit as its checklist"
   rcl_n="$(grep -c -E '^ *[0-9]+	- \[ \] Steps? [0-9].*\((Steps|Steps, Report)\)$' "$rcl_d/out")"
@@ -145,6 +148,34 @@ RCL
   printf '%s\n' "$rcl_q" | grep -qF 'NOT FOUND' || bad "review-checklists: the reviewer instructions of $rcl_m do not say what to do with a skill the command does not find"
   printf '%s\n' "$rcl_q" | grep -qF 'Read each listed skill by absolute path' && bad "review-checklists: $rcl_m still tells the reviewer to read each listed skill"
   sed -n '/^3\. Build the review brief/,/^4\. /p' "$rcl_m" | grep -qF 'tools/skill-checklist.sh' || bad "review-checklists: step 3 of $rcl_m does not put the checklist command in the brief"
+  # f2 (0.19.0) ui-audit and motion-audit get no checklist command in a code brief: the plans use only their script
+  #   checks, which the writing agent ran on the rendered page. Step 3 says so, the reviewer instructions say so, and
+  #   the reviewer checks only that the Visual check section of the done file is filled; speed rule 2 and ui-audit
+  #   say the same
+  # shellcheck disable=SC2016
+  for rcl_w in 'For each listed skill except `ponytail-review`, `ui-audit` and `motion-audit` the brief holds one command line' '`ui-audit` and `motion-audit` get no command: the plans use only their script checks, which the writing agent ran on the rendered page' 'the reviewer checks only that the `Visual check` section of the done file is filled'; do
+    sed -n '/^3\. Build the review brief/,/^4\. /p' "$rcl_m" | grep -qF -- "$rcl_w" || bad "review-checklists: step 3 of $rcl_m does not say '$rcl_w' (no checklist command for ui-audit and motion-audit)"
+  done
+  # shellcheck disable=SC2016
+  for rcl_w in '`ui-audit` and `motion-audit` have no command in the brief, also when a task lists them' 'do not go through their checklists and check only the `Visual check` section named below'; do
+    printf '%s\n' "$rcl_q" | grep -qF -- "$rcl_w" || bad "review-checklists: the reviewer instructions of $rcl_m do not say '$rcl_w'"
+  done
+  # shellcheck disable=SC2016
+  grep -F 'For a code review that names this skill' skills/ui-audit/SKILL.md | grep -qF 'The code review gate of `review-standards` does not give this list to its reviewer' || bad "review-checklists: the Review checklist section of skills/ui-audit/SKILL.md no longer says that the code review gate does not give the list to its reviewer (step 3 of $rcl_m)"
+  # f3 (0.19.0, fix round of the review of the change) the one exception to f2: a page that was not rendered. The
+  #   script checks did not run there, so without the checklist nobody goes through the ui-audit rules for that
+  #   screen. Step 3 puts the ui-audit command into the brief when the Visual check section of the done file marks
+  #   those checks `not checked`, the reviewer instructions say what a brief with that command means, and ui-audit
+  #   says the same. Both ends: a command the reviewer is told to ignore, or an instruction for a command the
+  #   orchestrator never writes, moves nothing
+  # shellcheck disable=SC2016
+  sed -n '/^3\. Build the review brief/,/^4\. /p' "$rcl_m" | grep -F '`ui-audit` and `motion-audit` get no command' | grep -qF 'The exception: when the `Visual check` section of the done file marks the `ui-audit` checks `not checked`, the page was not rendered, so the brief holds the `ui-audit` command like any other listed skill' || bad "review-checklists: step 3 of $rcl_m no longer puts the ui-audit command into the brief when the Visual check section marks the ui-audit checks 'not checked' (the page was not rendered, so the script checks did not run)"
+  # shellcheck disable=SC2016
+  printf '%s\n' "$rcl_q" | grep -qF 'When the brief does hold a `ui-audit` command, the page was not rendered, so go through that checklist.' || bad "review-checklists: the reviewer instructions of $rcl_m do not say what a brief with a ui-audit command means (the page was not rendered: go through that checklist)"
+  # shellcheck disable=SC2016
+  bash tools/review-instructions.sh code 2>/dev/null | grep -qF 'When the brief does hold a `ui-audit` command, the page was not rendered, so go through that checklist.' || bad "review-checklists: tools/review-instructions.sh code does not print the sentence about a brief that holds a ui-audit command (the reviewer agent reads its instructions through that tool)"
+  # shellcheck disable=SC2016
+  grep -F 'For a code review that names this skill' skills/ui-audit/SKILL.md | grep -qF 'The one exception: when the `Visual check` section of a done file marks the `ui-audit` checks `not checked`, the page was not rendered, and the brief of that code review holds the command for this list.' || bad "review-checklists: the Review checklist section of skills/ui-audit/SKILL.md does not name the one case in which the code review gate gives the list to its reviewer (a page that was not rendered: step 3 of $rcl_m)"
   grep -q '^4m\. .*8\. Smells' "$rcl_m" || bad "review-checklists: step 4m of $rcl_m does not name section 8. Smells of expo-app"
   # the two frozen skills have short checklists that cannot be edited: the mode carries what they leave out
   grep -q '^4m\. .*eas build' "$rcl_m" || bad "review-checklists: step 4m of $rcl_m does not carry the expo-app rules its section 8 leaves out"
@@ -246,6 +277,81 @@ RCL
     printf '%s\n' "$rcl_q" | grep -qF -- "$rcl_w" || bad "review-checklists: the reviewer instructions of $rcl_m do not say '$rcl_w' (the allow reasons a scanner skipped)"
   done
   grep '^4\. Brief:' skills/review-standards/modes/security.md | grep -qF 'a `sec-scan: allow` reason in the diff' || bad "review-checklists: step 4 of skills/review-standards/modes/security.md no longer hands the 'sec-scan: allow' reasons to the security reviewer, which step 3 of $rcl_m relies on"
+  # g4 (0.19.0) one owner per check between the code review and the security and ux reviews. The orchestrator writes
+  #   one line into the code brief for each review that runs beside it; the code reviewer reads what that line means
+  #   in the instructions tools/review-instructions.sh prints. Both ends must name the same line, word for word: a
+  #   line that only one end knows moves no check (the code reviewer checks all of it) or drops one (nobody does).
+  #   The security and ux modes name their line too, and for a desktop diff step 4d carries the security line
+  for rcl_w in 'Security review: runs for this feature' 'UX review: runs for this feature'; do
+    printf '%s\n' "$rcl_b" | grep -F 'written by the orchestrator' | grep -qF -- "\`$rcl_w\`" || bad "review-checklists: step 3 of $rcl_m does not tell the orchestrator to write the line '$rcl_w' into the code brief"
+    printf '%s\n' "$rcl_q" | grep -qF -- "When the brief has the line \`$rcl_w\`, that review owns these checks" || bad "review-checklists: the reviewer instructions of $rcl_m do not say what the code reviewer leaves out 'When the brief has the line \`$rcl_w\`'"
+    bash tools/review-instructions.sh code 2>/dev/null | sed -n 2p | grep -qF -- "When the brief has the line \`$rcl_w\`" || bad "review-checklists: tools/review-instructions.sh code does not print the sentence about the brief line '$rcl_w' (the reviewer agent reads its instructions through that tool)"
+  done
+  # shellcheck disable=SC2016
+  printf '%s\n' "$rcl_b" | grep -F 'Security review: runs for this feature' | grep -F 'when `agent-workflow` §4b calls for the `security` mode' | grep -F 'when §4b calls for the `ux` mode on the built screens' | grep -qF 'Without the line the code reviewer checks all of it' || bad "review-checklists: step 3 of $rcl_m does not say when each owner line is written (agent-workflow section 4b calls for that review) and that without the line the code reviewer checks all of it"
+  # shellcheck disable=SC2016
+  printf '%s\n' "$rcl_q" | grep -qF 'The rest stays yours' || bad "review-checklists: the reviewer instructions of $rcl_m no longer say what stays with the code reviewer when the security review runs ('The rest stays yours')"
+  # shellcheck disable=SC2016
+  bash tools/review-instructions.sh code 4d 2>/dev/null | grep '^Added by step 4d: ' | grep -F 'When the brief has the line `Security review: runs for this feature`, that review owns what its checklist holds of section 5' | grep -F 'security-tauri.md' | grep -qF 'security-electron.md' || bad "review-checklists: step 4d of $rcl_m, as tools/review-instructions.sh prints it, does not leave the section 5 items of the desktop security checklists to the security review 'When the brief has the line \`Security review: runs for this feature\`'"
+  # shellcheck disable=SC2016
+  grep -qF 'each `code` brief of the feature carries the line `Security review: runs for this feature`' skills/review-standards/modes/security.md || bad "review-checklists: skills/review-standards/modes/security.md does not name the line 'Security review: runs for this feature' that step 3 of $rcl_m writes into the code briefs"
+  # shellcheck disable=SC2016
+  grep -qF 'carries the line `UX review: runs for this feature`' skills/review-standards/modes/ux.md || bad "review-checklists: skills/review-standards/modes/ux.md does not name the line 'UX review: runs for this feature' that step 3 of $rcl_m writes into a code brief"
+  # the checklists the security line sends to are files of the skill
+  for rcl_w in security-api.md security-tauri.md security-electron.md; do
+    [ -f "skills/review-standards/references/$rcl_w" ] || bad "review-checklists: skills/review-standards/references/$rcl_w is missing, and the code reviewer leaves checks to the security review because that checklist holds them"
+  done
+  # g5 (0.19.0, fix round of the review of the change) each item the reviewer instructions leave to the security
+  #   review is held by the checklist of the platform it is left for: an item with no checklist line has no owner,
+  #   because the security reviewer reads the checklists of its platforms and no other. One line per item as step 4
+  #   stands: the checklist file, then the words that checklist must hold. A secret in a log line is left only for
+  #   a backend or Expo diff and `dangerouslySetInnerHTML` only for a Next.js diff, since no other checklist holds
+  #   them (the first wording of 0.19.0 left both for every platform, and no check saw it), and the guard and the
+  #   permission rule only for a backend route: the instructions must keep saying so
+  rcl_cl=skills/review-standards/references
+  while IFS='|' read -r rcl_f rcl_w; do
+    [ -n "$rcl_f" ] || continue
+    grep -qF -- "$rcl_w" "$rcl_cl/$rcl_f" 2>/dev/null || bad "review-checklists: $rcl_cl/$rcl_f no longer holds '$rcl_w', which step 4 of $rcl_m leaves to the security review: give the check back to the code reviewer there, or put the line back"
+  done <<'RCL'
+security-api.md|a read, update or delete by id is filtered by the tenant the guard verified
+security-api.md|every new route has its permission rule
+security-api.md|a body cannot set tenant, actor, role or status
+security-api.md|no stack or driver message in a response
+security-api.md|no skipped certificate check
+security-next.md|no skipped certificate check
+security-expo.md|no disabled certificate validation
+security-tauri.md|no connection skips certificate verification
+security-electron.md|no connection skips certificate verification
+security-api.md|No token in a URL or a log
+security-expo.md|no token or personal data in console output
+security-next.md|no secret-looking name behind `NEXT_PUBLIC_`
+security-expo.md|no secret-looking `EXPO_PUBLIC_*`
+security-next.md|`"use server"` in a template-based repo is a violation by itself
+security-next.md|`dangerouslySetInnerHTML` only through the repo's sanitizer
+security-next.md|[`web-storage-secret`] no token, password or secret is written to `localStorage` or `sessionStorage`
+security-expo.md|[`expo-asyncstorage-secret`] tokens and secrets go only through the repo's `core/auth/storage`
+security-tauri.md|[`web-storage-secret`] the token is kept in the OS keychain or the secure store plugin
+security-electron.md|[`web-storage-secret`] the renderer keeps no token, password or secret in `localStorage` or `sessionStorage`
+RCL
+  # shellcheck disable=SC2016
+  for rcl_w in 'a token, password or secret in a log line of a backend or Expo diff' '`dangerouslySetInnerHTML` in a Next.js diff' 'the identity guard and the permission rule of a backend route'; do
+    printf '%s\n' "$rcl_q" | grep -qF -- "$rcl_w" || bad "review-checklists: the reviewer instructions of $rcl_m no longer say '$rcl_w': the item is left to the security review only where a security checklist holds it"
+  done
+  # g6 (0.19.0, second fix round) what stays with the code reviewer beside a left-out item, the rule that makes a
+  #   left-out item more than a lead for the security reviewer, and who gets no brief line: lose one of these
+  #   sentences and a check has no owner again, with every other check of this file still passing
+  # shellcheck disable=SC2016
+  for rcl_w in 'a client-side gate stays yours' 'a `BLOCK` of `db-security-scan` in your brief stays yours' 'in any other file they stay yours'; do
+    printf '%s\n' "$rcl_q" | grep -qF -- "$rcl_w" || bad "review-checklists: the reviewer instructions of $rcl_m no longer say '$rcl_w': that part of a check left to another review stays with the code reviewer, and no other review holds it"
+  done
+  # shellcheck disable=SC2016
+  bash tools/review-instructions.sh security 2>/dev/null | grep -qF 'A check the `code` review leaves to this mode is a rule, not a lead' || bad "review-checklists: the security reviewer's instructions no longer say that a check the code review leaves to this mode is a rule, not a lead: the 0.8 limit and the precedents would drop checks the code reviewer no longer makes"
+  # shellcheck disable=SC2016
+  bash tools/review-instructions.sh code 4d 2>/dev/null | grep '^Added by step 4d: ' | grep -qF 'of section 5 keep a permission the feature does not call, a remote URL, remote `frontendDist` or remote window with no reason recorded in the plan' || bad "review-checklists: step 4d of $rcl_m no longer keeps with the code reviewer what the desktop security checklists do not hold of desktop-app section 5 (a permission the feature does not call, a remote URL with no recorded reason)"
+  # shellcheck disable=SC2016
+  for rcl_w in 'has neither line' 'gets no `Security review:` line' 'write neither line into its brief and do not split the repo into groups'; do
+    printf '%s\n' "$rcl_b" | grep -F 'written by the orchestrator' | grep -qF -- "$rcl_w" || bad "review-checklists: step 3 of $rcl_m no longer says '$rcl_w' in the bullet of the two brief lines: a code review that no security or ux review runs beside would leave checks out"
+  done
   rm -f "$rcl_d/be/src/a.ts" "$rcl_d/be/src/a.test.ts" "$rcl_d/be/src/raw.ts" "$rcl_d/be/package.json"; rmdir "$rcl_d/be/src" "$rcl_d/be" 2>/dev/null
   # h the cap of speed rule 3: blockers and security findings are never cut, the rest fills the list up to 10, and a
   #   cut is counted in one last line (a reviewer once added a section of its own for what the cap left out)

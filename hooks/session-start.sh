@@ -32,7 +32,7 @@ done
 [ -z "$arnfar" ] && grep -qs '^## Agent workflow (SDLC)' "$ws/AGENTS.md" && arnfar="standalone repo"
 short=1
 if [ -n "$arnfar" ]; then
-  ctx="Plugin root: $root. Arnfar platform mode (workspace: $arnfar). The platform SDLC (docs/platform/sdlc.md and the repo's own CLAUDE.md/AGENTS.md) wins over this plugin's flow. Before planning, delegating or reviewing, load the skill arnfar-workflow:arnfar-platform: it maps the lanes onto plan-* and review-standards, puts handoffs in <workspace>/plans/<date>-<feature>/, makes every review an independent Opus review on a candidate id, and lists which stack skills apply (Bun + Elysia backend, Next.js frontend and Expo skills)."
+  ctx="Plugin root: $root. Arnfar platform mode (workspace: $arnfar). The platform SDLC (docs/platform/sdlc.md and the repo's own CLAUDE.md/AGENTS.md) wins over this plugin's flow. Before planning, delegating or reviewing, load the skill arnfar-workflow:arnfar-platform: it maps the lanes onto plan-* and review-standards, puts handoffs in <workspace>/plans/<date>-<feature>/, makes the sign-off review an independent Opus review on a candidate id, and lists which stack skills apply (Bun + Elysia backend, Next.js frontend and Expo skills)."
 elif grep -qs '^repos:' "$ws/AGENTS.md" "$ws/CLAUDE.md"; then
   body="$(awk 'BEGIN{n=0} /^---$/ && n<2 {n++; next} n>=2' "$f")"
   # Section 0 defines the placeholder, so only the text after it gets the real path.

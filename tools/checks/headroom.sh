@@ -94,14 +94,15 @@ for n in (om.group(1).split() if om else []):
     size = sum(len(re.sub(r'^ *\d+\t', '', l).encode('utf-8')) + 1 for l in run.stdout.splitlines()[2:])
     row(f'the review checklist of skills/{n}', size, rc_limit, 'bytes', 'shorten the checklist section; the detail stays in the sections it names')
 
-# tools.sh: what one code reviewer launch reads in the typical feature of tools/feature-cost.py
+# tools.sh: what one code reviewer launch reads in the typical feature of tools/feature-cost.py (since 0.19.0 the two
+# final reviewers: the model has no reviewer of a single task)
 rv_limit = limit_of('a code reviewer launch', TL, r'0<s\["chars"\]<(\d+)', -1)
 try:
     steps = json.loads(subprocess.run([sys.executable, '-B', 'tools/feature-cost.py', '--json'], capture_output=True, text=True, timeout=60).stdout)['steps']
 except Exception:
     steps = []                                # tools.sh reports a feature-cost.py that does not answer
 for st in steps:
-    if 'reviewer of' in st['step'] or 'final reviewer' in st['step']:
+    if 'final reviewer' in st['step']:
         row('feature-cost.py step "' + st['step'] + '"', st['chars'], rv_limit, 'characters', 'a reviewer reads checklists, not whole skills')
 
 # check 7 of check-plugin.sh: the body of every SKILL.md (characters and lines), each description and their total
